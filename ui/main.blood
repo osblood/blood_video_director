@@ -92,7 +92,7 @@ priv fn read_media_dir(dir: str) -> (Vec<DirItem>, str) needs { std.sys.Fs } {
 }
 
 /// Find the active playable audio/video file on disk at the current playhead for synchronized `ffplay` audio output.
-priv fn active_real_audio_at(s: Model) -> Option<(str, f64)> needs { std.sys.Fs } {
+priv fn active_real_audio_at(s: Model) -> Option<(str, f64, u32)> needs { std.sys.Fs } {
     let proj = s.session.history.current
     let t = s.session.playhead_ms
     for c in proj.clips {
@@ -104,7 +104,8 @@ priv fn active_real_audio_at(s: Model) -> Option<(str, f64)> needs { std.sys.Fs 
                 let p = proj.assets[ai].path.clone()
                 if !p.is_empty() && file_exists(p) {
                     let offset_s = (c.source_in_ms + (t - c.start_ms)).to_f64() / 1000.0
-                    return .Some((p, offset_s))
+                    let vol = std.num.clamp(std.f64.round(c.volume * 90.0).to_i64(), 0i64, 100i64).to_u32()
+                    return .Some((p, offset_s, vol))
                 }
             }
         }
@@ -414,12 +415,21 @@ priv fn stop_audio(mut audio_pid: Option<u32>) needs { std.sys.Process } {
     }
 }
 
-priv fn start_audio_detached(path: str, start_sec: f64) -> Option<u32> needs { std.sys.Process } {
-    let cmd = std.sys.command("ffplay")
+priv fn start_audio_detached(path: str, start_sec: f64, volume: u32) -> Option<u32> needs { std.sys.Fs, std.sys.Process } {
+    let ffplay_bin = if file_exists("/opt/homebrew/bin/ffplay") {
+        "/opt/homebrew/bin/ffplay"
+    } else if file_exists("/usr/local/bin/ffplay") {
+        "/usr/local/bin/ffplay"
+    } else {
+        "ffplay"
+    }
+    let cmd = std.sys.command(ffplay_bin)
     cmd.args.push("-nodisp")
     cmd.args.push("-autoexit")
     cmd.args.push("-loglevel")
     cmd.args.push("quiet")
+    cmd.args.push("-volume")
+    cmd.args.push("$volume")
     cmd.args.push("-ss")
     cmd.args.push("$start_sec")
     cmd.args.push(path.clone())
@@ -431,7 +441,22 @@ priv fn start_audio_detached(path: str, start_sec: f64) -> Option<u32> needs { s
         reset_sigpipe: false
         detached: true
     }
-    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => return .None }
+    let child_opt: Option<std.sys.IoChild> = match (try std.sys.spawn_io(cmd, opts)) {
+        .Ok(c) => .Some(move c)
+        .Err(_) => {
+            if file_exists("/usr/bin/afplay") {
+                let af = std.sys.command("/usr/bin/afplay")
+                af.args.push(path.clone())
+                match (try std.sys.spawn_io(af, opts)) {
+                    .Ok(c2) => .Some(move c2)
+                    .Err(_) => .None
+                }
+            } else {
+                .None
+            }
+        }
+    }
+    let .Some(child) = move child_opt else { return .None }
     let detached = std.sys.IoChild.detach(move child)
     match move detached {
         .Ok(pid) => .Some(pid)
@@ -491,7 +516,17 @@ pub fn main() -> u8 {
             Model.demo(true)
         }
         model.home = std.sys.Env.var("HOME") ?? ""
-        if !model.home.is_empty() { model.current_dir = model.home.clone() }
+        if !model.home.is_empty() {
+            model.current_dir = model.home.clone()
+            let demo_wav = "${model.home}/hero/var/hvideo_demo_synth_120.wav"
+            if video_media.ensure_demo_music_wav(demo_wav, 17u32) {
+                for i in 0..model.session.history.current.assets.len() {
+                    if model.session.history.current.assets[i].path == "audio/synth_pulse_120.wav" {
+                        model.session.history.current.assets[i].path = demo_wav.clone()
+                    }
+                }
+            }
+        }
 
         let audio_pid: Option<u32> = .None
         let last_audio_gen: u64 = 0
@@ -518,8 +553,8 @@ pub fn main() -> u8 {
                     last_audio_gen = s.audio_seek_gen
                     stop_audio(mut audio_pid)
                     if s.session.playing {
-                        if active_real_audio_at(s) is .Some((ap, sec)) {
-                            audio_pid = start_audio_detached(ap, sec)
+                        if active_real_audio_at(s) is .Some((ap, sec, vol)) {
+                            audio_pid = start_audio_detached(ap, sec, vol)
                         }
                     }
                 }

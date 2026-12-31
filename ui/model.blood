@@ -815,11 +815,13 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .SetVolume(v) => {
             if s.session.selected_clip_id.clone() is .Some(cid) {
                 apply_edit(mut s, .SetClipVolume { clip_id: cid, volume: v.to_f64() })
+                s.audio_seek_gen += 1
             }
         }
         .ToggleClipMute => {
             if s.session.selected_clip_id.clone() is .Some(cid) {
                 apply_edit(mut s, .ToggleClipMute(cid))
+                s.audio_seek_gen += 1
             }
         }
         .SetClipText(txt) => {
@@ -841,7 +843,10 @@ priv fn update_model(mut s: Model, move msg: Msg) {
                 }
             }
         }
-        .ToggleTrackMute(tid) => apply_edit(mut s, .ToggleTrackMute(tid))
+        .ToggleTrackMute(tid) => {
+            apply_edit(mut s, .ToggleTrackMute(tid))
+            s.audio_seek_gen += 1
+        }
         .ToggleTrackLock(tid) => apply_edit(mut s, .ToggleTrackLock(tid))
         .ToggleTrackHidden(tid) => apply_edit(mut s, .ToggleTrackHidden(tid))
         .ToggleTranscriptWord(wid) => apply_edit(mut s, .ToggleTranscriptWord(wid))

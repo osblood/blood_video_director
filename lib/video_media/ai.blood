@@ -133,3 +133,93 @@ pub fn auto_transcribe_clip(path: str, clip_id: str, clip_start_ms: i64, duratio
     }
     out
 }
+
+priv fn push_u16_le(mut buf: Vec<u8>, v: u16) {
+    buf.push((v & 255u16).to_u8())
+    buf.push(((v >> 8) & 255u16).to_u8())
+}
+
+priv fn push_u32_le(mut buf: Vec<u8>, v: u32) {
+    buf.push((v & 255u32).to_u8())
+    buf.push(((v >> 8) & 255u32).to_u8())
+    buf.push(((v >> 16) & 255u32).to_u8())
+    buf.push(((v >> 24) & 255u32).to_u8())
+}
+
+priv fn push_i16_le(mut buf: Vec<u8>, sample: f64) {
+    let clamped = std.num.clamp(sample, -0.95, 0.95)
+    let scaled = std.f64.round(clamped * 32000.0).to_i64()
+    let u = if scaled < 0 { (65536i64 + scaled).to_u16() } else { scaled.to_u16() }
+    push_u16_le(mut buf, u)
+}
+
+/// Synthesize a pleasant 120 BPM stereo studio demo track (`Am - F - C - G` synthwave pad,
+/// arpeggio, and warm kick pulse) as a standard 16-bit PCM WAV file if it does not already exist.
+pub fn ensure_demo_music_wav(out_path: str, duration_sec: u32 = 16u32) -> bool needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(out_path) catch { std.sys.IoError { .. } => false }
+    if exists { return true }
+    let sr: u32 = 22050
+    let num_samples = sr * duration_sec
+    let data_bytes = num_samples * 4u32 // stereo 16-bit
+    let buf: Vec<u8> = Vec.with_capacity(44 + data_bytes.to_u64())
+
+    // Standard RIFF/WAVE PCM header
+    for b in [82u8, 73u8, 70u8, 70u8] { buf.push(b) } // "RIFF"
+    push_u32_le(mut buf, 36u32 + data_bytes)
+    for b in [87u8, 65u8, 86u8, 69u8] { buf.push(b) } // "WAVE"
+    for b in [102u8, 109u8, 116u8, 32u8] { buf.push(b) } // "fmt "
+    push_u32_le(mut buf, 16u32)
+    push_u16_le(mut buf, 1u16) // PCM
+    push_u16_le(mut buf, 2u16) // stereo
+    push_u32_le(mut buf, sr)
+    push_u32_le(mut buf, sr * 4u32)
+    push_u16_le(mut buf, 4u16)
+    push_u16_le(mut buf, 16u16)
+    for b in [100u8, 97u8, 116u8, 97u8] { buf.push(b) } // "data"
+    push_u32_le(mut buf, data_bytes)
+
+    let tau: f64 = 6.283185307179586
+    let sr_f = sr.to_f64()
+    let dur_f = duration_sec.to_f64()
+    // 4-bar chord progression at 120 BPM (2.0s per bar): Am, F, C, G
+    let roots: [f64; 4] = [110.0, 87.31, 130.81, 98.0]
+    let thirds: [f64; 4] = [261.63, 220.0, 329.63, 246.94]
+    let fifths: [f64; 4] = [329.63, 261.63, 392.0, 293.66]
+    let arps: [f64; 4] = [440.0, 349.23, 523.25, 392.0]
+
+    for i in 0..num_samples {
+        let t = i.to_f64() / sr_f
+        let bar = ((t / 2.0).floor().to_u64()) % 4
+        let beat_t = t - (t * 2.0).floor() * 0.5 // 0.0..0.5s at 120 BPM
+        let eighth_idx = (t * 4.0).floor().to_u64() % 4
+        let eighth_t = t - (t * 4.0).floor() * 0.25
+
+        // Warm kick drum pulse on every beat
+        let kick_env = std.f64.exp(-beat_t * 18.0)
+        let kick_phase = tau * (48.0 * beat_t + 95.0 * (1.0 - std.f64.exp(-beat_t * 24.0)) / 24.0)
+        let kick = std.f64.sin(kick_phase) * kick_env * 0.32
+
+        // Soft stereo synth pad chord
+        let r = roots[bar]
+        let m3 = thirds[bar]
+        let p5 = fifths[bar]
+        let pad_l = (std.f64.sin(tau * r * t) * 0.20 + std.f64.sin(tau * m3 * t) * 0.14 + std.f64.sin(tau * p5 * t) * 0.12)
+        let pad_r = (std.f64.sin(tau * (r * 1.003) * t) * 0.20 + std.f64.sin(tau * (m3 * 0.997) * t) * 0.14 + std.f64.sin(tau * (p5 * 1.002) * t) * 0.12)
+
+        // Plucky 1/8th-note arpeggio shimmer
+        let arp_f = match eighth_idx { 0 => r * 2.0, 1 => m3, 2 => p5, _ => arps[bar] }
+        let arp_env = std.f64.exp(-eighth_t * 11.0)
+        let arp = (std.f64.sin(tau * arp_f * t) + 0.35 * std.f64.sin(tau * arp_f * 2.0 * t)) * arp_env * 0.14
+
+        // Smooth master fade-in and fade-out
+        let fade = std.num.clamp(t * 4.0, 0.0, 1.0) * std.num.clamp((dur_f - t) * 2.0, 0.0, 1.0)
+        let left = (kick + pad_l + arp * 0.85) * fade * 0.78
+        let right = (kick + pad_r + arp * 1.15) * fade * 0.78
+        push_i16_le(mut buf, left)
+        push_i16_le(mut buf, right)
+    }
+
+    let ok = std.sys.Fs.write_atomic(out_path, buf.view_of()) catch { std.sys.IoError { .. } => return false }
+    let _ = ok
+    true
+}
