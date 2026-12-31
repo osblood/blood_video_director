@@ -126,6 +126,9 @@ priv fn draw_header(s: Model, mut v: ui.View<Msg>) {
         poraui.toggle_button(mut v, "btn_guides", "Guides", s.show_guides, t, sbtn(.Ghost, .Some(.Eye)), .ToggleGuides)
 
         poraui.separator(mut v, "sep_r", .Vertical, t)
+        if s.dock_enabled {
+            poraui.button(mut v, "dock_back", "Back to Blood OS", t, sbtn(.Secondary, .Some(.ArrowLeft)), .DockBack)
+        }
         poraui.button(mut v, "btn_keys", "Shortcuts", t, ibtn(.Ghost, .Keyboard), .OpenModal(.Shortcuts))
         poraui.button(mut v, "btn_theme", if s.dark { "Light" } else { "Dark" }, t, ibtn(.Ghost, if s.dark { .Sun } else { .Moon }), .ToggleTheme)
         poraui.button(mut v, "btn_export", "Export", t, sbtn(.Primary, .Some(.Download)), .OpenModal(.Export))

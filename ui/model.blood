@@ -55,6 +55,7 @@ pub enum PendingIo {
 pub enum Msg {
     Noop
     ToggleTheme
+    DockBack
     ToggleGuides
     Undo
     Redo
@@ -208,6 +209,8 @@ pub struct Model {
     pub luma_scope_image: ui.ImageId = ui.ImageId.none()
     pub vec_scope_image: ui.ImageId = ui.ImageId.none()
     pub asset_thumbs: Vec<AssetThumb> = []
+    pub dock_enabled: bool = false
+    pub dock_back_pending: bool = false
     pub pending_slots: Vec<TexSlot> = []
     pub release_images: Vec<ui.ImageId> = []
     pub preview_dirty: bool = true
@@ -409,6 +412,9 @@ priv fn update_model(mut s: Model, move msg: Msg) {
             s.dark = !s.dark
             s.theme = make_theme(s.dark)
             s.scopes_dirty = true
+        }
+        .DockBack => {
+            s.dock_back_pending = true
         }
         .ToggleGuides => {
             s.show_guides = !s.show_guides
