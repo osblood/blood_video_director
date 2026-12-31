@@ -493,6 +493,8 @@ pub fn main() -> u8 {
         } }
         defer { std.sys.Signals.close(move watch) ?? () }
 
+        // One choice for all windows of this person.
+        let shade = command_line.Shade.of(std.os.args())
         let model = if first_positional_file(args.view_of()) is .Some(path) {
             let low = std.text.ascii_lower_str(path)
             let loaded = if low.ends_with(".json") {
@@ -502,18 +504,18 @@ pub fn main() -> u8 {
             }
             match loaded {
                 .Ok(sess) => {
-                    let m = Model.from_session(move sess, true)
+                    let m = Model.from_session(move sess, shade.dark)
                     m.status = "Opened $path"
                     m
                 }
                 .Err(e) => {
-                    let m = Model.demo(true)
+                    let m = Model.demo(shade.dark)
                     m.status = "Could not open $path: ${e.message}"
                     m
                 }
             }
         } else {
-            Model.demo(true)
+            Model.demo(shade.dark)
         }
         model.home = std.sys.Env.var("HOME") ?? ""
         if !model.home.is_empty() {
@@ -536,13 +538,14 @@ pub fn main() -> u8 {
             "Blood Video Director",
             1280.0,
             820.0,
-            ui.tokens.Theme.Dark,
+            ui_debug.chrome(shade.dark),
             watch,
             mut model,
             { s, mut v => ui.App.draw(s, mut v) },
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = process_io(mut s)
+                if shade.turn(s.dark) is .Some(_) { let more = ui.Cmds.new<Msg>(); ui.App.on(mut s, Msg.ToggleTheme, mut more); changed = true }
                 if news.w > 0.0 && (news.w != s.win_w || news.h != s.win_h) {
                     s.win_w = news.w
                     s.win_h = news.h
