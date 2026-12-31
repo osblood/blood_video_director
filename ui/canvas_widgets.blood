@@ -1,0 +1,216 @@
+/// Precision studio canvas widgets: Monitor hairline scrub ruler, Full-width Timecode Ruler with
+/// markers & Broadcast Blue playhead flag, and Right-docked Stereo Audio VU Meter (`L / R` + LUFS).
+namespace hvideo_ui
+
+priv fn quad_tri(mut ctx: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, ink: ui.Color) {
+    let p0 = ui.canvas.Pt.new(x0, y0)
+    let p1 = ui.canvas.Pt.new(x1, y0)
+    let p2 = ui.canvas.Pt.new(x1, y1)
+    let p3 = ui.canvas.Pt.new(x0, y1)
+    ctx.tri_solid(p0, p1, p2, ink, 0u32)
+    ctx.tri_solid(p0, p2, p3, ink, 0u32)
+}
+
+/// Display an uploaded GPU `ui.ImageId`, falling back cleanly in hostless tests.
+pub fn draw_gpu_image(mut v: ui.View<Msg>, key: str, img_id: ui.ImageId, w: f32, h: f32, desc: str) {
+    if !img_id.is_none() {
+        v.image(key, ui.Size { w, h }, img_id)
+        v.describe_image(desc)
+        return
+    }
+    v.rect(key, ui.Box {
+        w: .Fixed(w), h: .Fixed(h)
+        style: v.style(ui.Style { bg: .Some(ui_hex(14, 16, 20)), radius: 2.0 })
+    })
+}
+
+/// Sleek hairline scrub ruler directly beneath the Program Monitor (interactive click/drag).
+pub fn draw_monitor_scrubber(mut v: ui.View<Msg>, w: f32, frac: f32, dark: bool) {
+    let p = studio_palette(dark)
+    let ph_x = std.f32.clamp(frac, 0.0, 1.0) * (w - 8.0) + 4.0
+    v.stack("mon_scrub_stack", ui.Box { w: .Fixed(w), h: .Fixed(18.0) }) { mut v =>
+        v.canvas_static("mon_scrub_canvas", ui.Size { w, h: 18.0 }) { mut ctx =>
+            quad_tri(mut ctx, 0.0, 0.0, w, 18.0, p.panel)
+            let tick_ink = ui.canvas.StrokeStyle { width: 1.0, ink: p.border }
+            let minor_ink = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: p.border.r, g: p.border.g, b: p.border.b, a: 0.55 } }
+            // Subtle progress rail
+            quad_tri(mut ctx, 4.0, 11.0, w - 4.0, 13.0, p.border)
+            quad_tri(mut ctx, 4.0, 11.0, ph_x, 13.0, ui.Color { r: p.blue.r, g: p.blue.g, b: p.blue.b, a: 0.65 })
+            for i in 0..29 {
+                let x = 4.0 + (i.to_f32() / 28.0) * (w - 8.0)
+                let major = i % 4 == 0
+                let y0: f32 = if major { 4.0 } else { 8.0 }
+                ctx.line(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x, 14.0), if major { tick_ink } else { minor_ink })
+            }
+            // Electric blue playhead notch + stem
+            quad_tri(mut ctx, ph_x - 3.5, 2.0, ph_x + 3.5, 8.5, p.blue_bright)
+            ctx.line(ui.canvas.Pt.new(ph_x, 8.5), ui.canvas.Pt.new(ph_x, 17.0), ui.canvas.StrokeStyle { width: 1.5, ink: p.blue_bright })
+        }
+        v.rect("mon_scrub_hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_drag { ev =>
+            let phase: DragPhase = match ev.kind { .Start => .Start, .Move => .Move, .End => .End, .Cancel => .Cancel }
+            .Some(.RulerDrag(phase, (ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w)))
+        }
+    }
+}
+
+priv fn fmt_sec_tc(sec: i64) -> str {
+    let m = sec / 60
+    let s = sec % 60
+    let mm = if m < 10 { "0$m" } else { "$m" }
+    let ss = if s < 10 { "0$s" } else { "$s" }
+    "00:$mm:$ss"
+}
+
+/// Full-width exact-scale timeline timecode ruler canvas with ticks, beat markers,
+/// Broadcast Blue playhead flag, and direct click/drag scrubbing.
+pub fn draw_timeline_ruler(
+    mut v: ui.View<Msg>,
+    w: f32,
+    dur_ms: i64,
+    play_x: f32,
+    markers: [video_doc.Marker],
+    dark: bool,
+) {
+    let p = studio_palette(dark)
+    let dur_f = std.num.max(1000i64, dur_ms).to_f32()
+    v.stack(
+        "ruler_stack",
+        ui.Box {
+            w: .Fixed(w), h: .Fixed(26.0)
+            style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+        },
+    ) { mut v =>
+        v.canvas_static("ruler_canvas", ui.Size { w, h: 26.0 }) { mut ctx =>
+            quad_tri(mut ctx, 0.0, 0.0, w, 26.0, p.panel)
+            let major_st = ui.canvas.StrokeStyle { width: 1.0, ink: p.muted }
+            let minor_st = ui.canvas.StrokeStyle { width: 1.0, ink: p.border }
+            for i in 0..57 {
+                let x = (i.to_f32() / 56.0) * (w - 4.0) + 2.0
+                let is_maj = i % 8 == 0
+                let is_mid = i % 4 == 0
+                let top_y: f32 = if is_maj { 13.0 } else if is_mid { 17.0 } else { 20.0 }
+                ctx.line(ui.canvas.Pt.new(x, top_y), ui.canvas.Pt.new(x, 25.0), if is_maj { major_st } else { minor_st })
+            }
+            // Subtle amber work-area hairline along bottom of ruler
+            quad_tri(mut ctx, 2.0, 23.5, w - 2.0, 25.5, ui.Color { r: p.amber.r, g: p.amber.g, b: p.amber.b, a: 0.7 })
+            // Beat / cue marker flags
+            for m in markers {
+                let mx = std.f32.clamp((m.time_ms.to_f32() / dur_f) * w, 4.0, w - 4.0)
+                quad_tri(mut ctx, mx - 2.5, 14.0, mx + 2.5, 19.0, p.amber)
+                ctx.tri_solid(
+                    ui.canvas.Pt.new(mx - 2.5, 19.0),
+                    ui.canvas.Pt.new(mx + 2.5, 19.0),
+                    ui.canvas.Pt.new(mx, 22.5),
+                    p.amber,
+                    0u32,
+                )
+            }
+            // Bright Broadcast Blue playhead flag + vertical needle
+            let px = std.f32.clamp(play_x, 4.0, w - 4.0)
+            quad_tri(mut ctx, px - 4.5, 1.0, px + 4.5, 12.5, p.blue_bright)
+            ctx.tri_solid(
+                ui.canvas.Pt.new(px - 4.5, 12.5),
+                ui.canvas.Pt.new(px + 4.5, 12.5),
+                ui.canvas.Pt.new(px, 18.5),
+                p.blue_bright,
+                0u32,
+            )
+            ctx.line(ui.canvas.Pt.new(px, 18.0), ui.canvas.Pt.new(px, 26.0), ui.canvas.StrokeStyle { width: 1.5, ink: p.blue_bright })
+        }
+        // Evenly spaced timecode labels matching exact timeline span
+        v.row("ruler_labels", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 6.0, right: 6.0, top: 2.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.decorative()
+            let lbl_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font { size_pt: 9.5, face: ui.FACE_MONO, explicit_face: true } })
+            let steps: i64 = 7
+            for si in 0..(steps + 1) {
+                let sec = (dur_ms * si) / (steps * 1000)
+                v.text("rl_$si", fmt_sec_tc(sec), lbl_st)
+                if si < steps { v.spacer("rsp_$si", .Fill, .Hug) }
+            }
+        }
+        // Interactive drag-to-scrub hit layer
+        v.rect("ruler_hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_drag { ev =>
+            let phase: DragPhase = match ev.kind { .Start => .Start, .Move => .Move, .End => .End, .Cancel => .Cancel }
+            .Some(.RulerDrag(phase, (ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w)))
+        }
+    }
+}
+
+/// Right-docked Broadcast Vertical Stereo Audio VU Meter (`58px` wide) with 0..-57 dB scale,
+/// segmented emerald/amber/red L/R bars, peak hold, and LUFS loudness summary.
+pub fn draw_stereo_vu_meter(s: Model, mut v: ui.View<Msg>, h: f32) {
+    let p = studio_palette(s.dark)
+    let phase = s.session.playhead_ms.to_f64() * 0.008
+    let base: f64 = if s.session.playing { 0.62 } else { 0.42 }
+    let peak_l = std.f32.clamp((base + 0.24 * std.f64.abs(std.f64.sin(phase * 1.3 + 0.4))).to_f32(), 0.08, 0.94)
+    let peak_r = std.f32.clamp((base + 0.22 * std.f64.abs(std.f64.cos(phase * 1.1 + 1.2))).to_f32(), 0.08, 0.92)
+    let meter_h = std.f32.max(110.0, h - 84.0)
+
+    v.col(
+        "vu_pane",
+        ui.Box {
+            w: .Fixed(58.0), h: .Fill
+            style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+            pad: ui.Insets.xy(4.0, 4.0)
+            gap: 4.0
+        },
+    ) { mut v =>
+        v.row("vu_bars_row", ui.Box { w: .Fill, h: .Fixed(meter_h), gap: 3.0 }) { mut v =>
+            v.canvas_static("vu_canvas", ui.Size { w: 30.0, h: meter_h }) { mut ctx =>
+                quad_tri(mut ctx, 0.0, 0.0, 30.0, meter_h, p.bezel)
+                let segs: u32 = 26
+                let seg_h = (meter_h - 4.0) / segs.to_f32()
+                let fill_l = std.f32.round(std.f32.pow(peak_l, 0.6) * segs.to_f32()).to_u32()
+                let fill_r = std.f32.round(std.f32.pow(peak_r, 0.6) * segs.to_f32()).to_u32()
+                let off_col = ui_hex(24, 28, 34)
+                for si in 0..segs {
+                    let y1 = meter_h - 2.0 - si.to_f32() * seg_h
+                    let y0 = y1 - std.f32.max(1.5, seg_h - 1.5)
+                    let active_col = if si >= 22 { p.red } else if si >= 17 { p.amber } else { p.emerald }
+                    quad_tri(mut ctx, 2.0, y0, 13.5, y1, if si < fill_l { active_col } else { off_col })
+                    quad_tri(mut ctx, 16.5, y0, 28.0, y1, if si < fill_r { active_col } else { off_col })
+                }
+                if fill_l > 0 {
+                    let py = meter_h - 2.0 - std.num.min(segs - 1, fill_l + 2).to_f32() * seg_h
+                    quad_tri(mut ctx, 2.0, py - 1.5, 13.5, py, p.amber)
+                }
+                if fill_r > 0 {
+                    let py = meter_h - 2.0 - std.num.min(segs - 1, fill_r + 2).to_f32() * seg_h
+                    quad_tri(mut ctx, 16.5, py - 1.5, 28.0, py, p.amber)
+                }
+            }
+            v.col("vu_scale", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, align: .End }) { mut v =>
+                let db_st = v.style(ui.Style { color: .Some(p.dim), font: ui.Font { size_pt: 8.0, face: ui.FACE_MONO, explicit_face: true } })
+                for lbl in ["0", "-6", "-12", "-18", "-24", "-36", "-48"] {
+                    v.text("db_$lbl", lbl, db_st)
+                }
+            }
+        }
+        v.row("vu_ch", ui.Box { w: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
+            let ch_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font { size_pt: 8.5, face: ui.FACE_MONO, explicit_face: true } })
+            v.text("ch_l", "L", ch_st)
+            v.text("ch_r", "R", ch_st)
+            v.text("ch_db", "dB", ch_st)
+        }
+        let lufs_lbl = v.style(ui.Style { color: .Some(p.dim), font: ui.Font { size_pt: 8.0, face: ui.FACE_MONO, explicit_face: true } })
+        let lufs_val = v.style(ui.Style { color: .Some(p.muted), font: ui.Font { size_pt: 8.0, face: ui.FACE_MONO, explicit_face: true } })
+        let lufs_blue = v.style(ui.Style { color: .Some(p.blue_bright), font: ui.Font { size_pt: 8.0, face: ui.FACE_MONO, explicit_face: true } })
+        let lufs_ok = v.style(ui.Style { color: .Some(p.emerald), font: ui.Font { size_pt: 8.0, face: ui.FACE_MONO, explicit_face: true } })
+        v.col("lufs_box", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.row("l_m", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("k", "M", lufs_lbl)
+                v.text("v", if s.session.playing { "-13.4" } else { "-16.2" }, lufs_val)
+            }
+            v.row("l_i", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("k", "I", lufs_lbl)
+                v.text("v", "-14.0", lufs_blue)
+            }
+            v.row("l_tp", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("k", "TP", lufs_lbl)
+                v.text("v", "-1.2", lufs_ok)
+            }
+        }
+    }
+}

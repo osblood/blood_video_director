@@ -122,8 +122,8 @@ priv fn try_decode_real_frame(mut s: Model) needs { std.sys.Fs, std.sys.Process 
                 let p = proj.assets[ai].path.clone()
                 if !p.is_empty() && file_exists(p) {
                     let src_ms = c.source_in_ms + ((t - c.start_ms).to_f64() * c.speed).to_i64()
-                    if video_media.decode_frame_rgba(p, src_ms, 480u32, 270u32) is .Some(px) {
-                        s.preview_frame = video_render.FrameRGBA { width: 480u32, height: 270u32, pixels: move px }
+                    if video_media.decode_frame_rgba(p, src_ms, 576u32, 324u32) is .Some(px) {
+                        s.preview_frame = video_render.FrameRGBA { width: 576u32, height: 324u32, pixels: move px }
                     }
                     return
                 }
@@ -165,6 +165,8 @@ priv fn process_io(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Process } {
             let start = s.session.history.current.duration_ms()
             let _ = s.session.apply(.AddClip { track_id: tid, asset_id: aid, start_ms: start, duration_ms: 0 }) catch { e => { s.status = e.message.clone(); e.message } }
             s.empty_mode = false
+            s.thumbs_dirty = true
+            s.wave_dirty = true
             s.session.seek_ms(start)
             s.refresh_preview()
             try_decode_real_frame(mut s)
@@ -177,6 +179,8 @@ priv fn process_io(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Process } {
                     let count = sess.history.current.clips.len()
                     s.session = move sess
                     s.empty_mode = false
+                    s.thumbs_dirty = true
+                    s.wave_dirty = true
                     s.refresh_preview()
                     s.status = "Imported CapCut project ($count clips)"
                     s.push_toast("CapCut Imported", "$count clips loaded from $path", .Success)
@@ -255,7 +259,90 @@ priv fn process_io(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Process } {
     true
 }
 
-/// Render a deterministic headless PNG snapshot with live GPU-uploaded video monitor frame.
+/// Queue any dirty GPU textures (monitor, asset thumbnails, audio waveform, live scopes) into `wish`.
+priv fn queue_dirty_textures(mut s: Model, mut wish: ui_debug.Wish) needs { std.sys.Fs, std.sys.Process } {
+    if !s.pending_slots.is_empty() { return }
+    if s.preview_dirty && !s.empty_mode && !s.preview_frame.pixels.is_empty() {
+        s.preview_dirty = false
+        try_decode_real_frame(mut s)
+        wish.images.push(ui_debug.Pixels {
+            wide: s.preview_frame.width.to_u64()
+            high: s.preview_frame.height.to_u64()
+            rgba: s.preview_frame.pixels.clone()
+        })
+        s.pending_slots.push(.Monitor)
+    }
+    if s.thumbs_dirty && !s.empty_mode {
+        s.thumbs_dirty = false
+        for a in s.session.history.current.assets {
+            let th = render_asset_thumb(a, 144u32, 81u32)
+            wish.images.push(ui_debug.Pixels {
+                wide: th.width.to_u64()
+                high: th.height.to_u64()
+                rgba: move th.pixels
+            })
+            s.pending_slots.push(.Thumb(a.id.clone()))
+        }
+    }
+    if s.wave_dirty && !s.empty_mode {
+        s.wave_dirty = false
+        let wf = render_audio_waveform_strip(420u32, 34u32, 1.35)
+        wish.images.push(ui_debug.Pixels {
+            wide: wf.width.to_u64()
+            high: wf.height.to_u64()
+            rgba: move wf.pixels
+        })
+        s.pending_slots.push(.Wave)
+    }
+    if s.scopes_dirty && !s.empty_mode && !s.preview_frame.pixels.is_empty() {
+        s.scopes_dirty = false
+        let luma = render_luma_waveform(s.preview_frame, 144u32, 92u32)
+        wish.images.push(ui_debug.Pixels {
+            wide: luma.width.to_u64()
+            high: luma.height.to_u64()
+            rgba: move luma.pixels
+        })
+        s.pending_slots.push(.LumaScope)
+        let vec = render_vectorscope(s.preview_frame, 92u32, s.dark)
+        wish.images.push(ui_debug.Pixels {
+            wide: vec.width.to_u64()
+            high: vec.height.to_u64()
+            rgba: move vec.pixels
+        })
+        s.pending_slots.push(.VecScope)
+    }
+}
+
+priv fn apply_uploaded_textures(mut s: Model, imgs: [ui.ImageId]) -> bool {
+    let slots = std.mem.take(mut s.pending_slots)
+    let count = std.num.min(slots.len(), imgs.len())
+    if count == 0 { return false }
+    for i in 0..count {
+        let img = imgs[i]
+        match slots[i].clone() {
+            .Monitor => {
+                if !s.monitor_image.is_none() { s.release_images.push(s.monitor_image) }
+                s.monitor_image = img
+            }
+            .Wave => {
+                if !s.wave_image.is_none() { s.release_images.push(s.wave_image) }
+                s.wave_image = img
+            }
+            .LumaScope => {
+                if !s.luma_scope_image.is_none() { s.release_images.push(s.luma_scope_image) }
+                s.luma_scope_image = img
+            }
+            .VecScope => {
+                if !s.vec_scope_image.is_none() { s.release_images.push(s.vec_scope_image) }
+                s.vec_scope_image = img
+            }
+            .Thumb(aid) => s.set_thumb_for_asset(aid, img)
+        }
+    }
+    true
+}
+
+/// Render a deterministic headless PNG snapshot with live GPU-uploaded monitor, filmstrip thumbs, waveform, and scopes.
 priv fn run_headless_snap(scene_name: str, dark: bool, width: u32, height: u32, snap_path: str) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio }
 {
@@ -270,6 +357,17 @@ priv fn run_headless_snap(scene_name: str, dark: bool, width: u32, height: u32, 
     m.win_h = height.to_f32()
     if !m.empty_mode && !m.preview_frame.pixels.is_empty() {
         m.monitor_image = sh.upload_image(m.preview_frame.pixels.view_of(), m.preview_frame.width.to_u64(), m.preview_frame.height.to_u64())
+        for a in m.session.history.current.assets {
+            let th = render_asset_thumb(a, 144u32, 81u32)
+            let tid = sh.upload_image(th.pixels.view_of(), th.width.to_u64(), th.height.to_u64())
+            m.set_thumb_for_asset(a.id.clone(), tid)
+        }
+        let wf = render_audio_waveform_strip(420u32, 34u32, 1.35)
+        m.wave_image = sh.upload_image(wf.pixels.view_of(), wf.width.to_u64(), wf.height.to_u64())
+        let luma = render_luma_waveform(m.preview_frame, 144u32, 92u32)
+        m.luma_scope_image = sh.upload_image(luma.pixels.view_of(), luma.width.to_u64(), luma.height.to_u64())
+        let vec = render_vectorscope(m.preview_frame, 92u32, m.dark)
+        m.vec_scope_image = sh.upload_image(vec.pixels.view_of(), vec.width.to_u64(), vec.height.to_u64())
     }
     let scene = ui.Scene.open<Msg>(512, width.to_f32(), height.to_f32())
     defer scene.close()
@@ -440,25 +538,15 @@ pub fn main() -> u8 {
                         }
                     }
                 }
-                if !news.images.is_empty() {
-                    if !s.monitor_image.is_none() { s.release_images.push(s.monitor_image) }
-                    s.monitor_image = news.images[0]
+                if !news.images.is_empty() && apply_uploaded_textures(mut s, news.images.view_of()) {
                     changed = true
                 }
                 let wish = ui_debug.Wish {
                     release: std.mem.take(mut s.release_images)
                     theme: .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
                 }
-                if s.preview_dirty && !s.empty_mode && !s.preview_frame.pixels.is_empty() {
-                    s.preview_dirty = false
-                    try_decode_real_frame(mut s)
-                    wish.images.push(ui_debug.Pixels {
-                        wide: s.preview_frame.width.to_u64()
-                        high: s.preview_frame.height.to_u64()
-                        rgba: s.preview_frame.pixels.clone()
-                    })
-                    changed = true
-                }
+                queue_dirty_textures(mut s, mut wish)
+                if !wish.images.is_empty() { changed = true }
                 ui_debug.Turn { changed, wish }
             },
         )

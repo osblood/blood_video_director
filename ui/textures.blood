@@ -1,0 +1,278 @@
+/// GPU texture generators for Media Bin 16:9 thumbnails, video clip filmstrips,
+/// broadcast audio clip waveforms, live Phosphor-Green Luma Waveform Scope, and YUV Vectorscope.
+namespace hvideo_ui
+
+priv fn set_px(mut fb: video_render.FrameRGBA, x: u32, y: u32, r: u8, g: u8, b: u8) {
+    if x >= fb.width || y >= fb.height { return }
+    let idx = (y.to_u64() * fb.width.to_u64() + x.to_u64()) * 4
+    fb.pixels[idx] = r
+    fb.pixels[idx + 1] = g
+    fb.pixels[idx + 2] = b
+    fb.pixels[idx + 3] = 255u8
+}
+
+priv fn get_px(fb: video_render.FrameRGBA, x: u32, y: u32) -> (u8, u8, u8) {
+    let idx = (y.to_u64() * fb.width.to_u64() + x.to_u64()) * 4
+    (fb.pixels[idx], fb.pixels[idx + 1], fb.pixels[idx + 2])
+}
+
+/// Render a crisp 16:9 thumbnail (`w x h`) for any Media Bin asset or timeline filmstrip tile.
+pub fn render_asset_thumb(asset: video_doc.MediaAsset, w: u32, h: u32) -> video_render.FrameRGBA {
+    let fb = video_render.FrameRGBA.filled(w, h, 14u8, 16u8, 22u8, 255u8)
+    if asset.kind == .Audio {
+        // Dark broadcast slate audio tile with centered waveform bars.
+        for y in 0..h {
+            for x in 0..w {
+                set_px(mut fb, x, y, 18u8, 22u8, 28u8)
+            }
+        }
+        let bars: u32 = 19
+        let cx = w / 2
+        let cy = h / 2
+        let step: u32 = std.num.max(3u32, w / 26)
+        let start_x = if cx > (bars * step) / 2 { cx - (bars * step) / 2 } else { 4u32 }
+        let seed = asset.accent_hue.to_f64() * 0.03 + asset.duration_ms.to_f64() * 0.0002
+        for bi in 0..bars {
+            let u = (bi.to_f64() - (bars.to_f64() - 1.0) * 0.5) / (bars.to_f64() * 0.5)
+            let env = std.num.clamp(1.0 - u * u * 0.72, 0.18, 1.0)
+            let amp = (0.35 + 0.65 * std.f64.abs(std.f64.sin(bi.to_f64() * 1.45 + seed))) * env
+            let half_h = std.num.max(2u32, std.f64.round(amp * (h.to_f64() * 0.34)).to_u32())
+            let bx = start_x + bi * step
+            for dy in 0..(half_h * 2 + 1) {
+                let py = if cy + dy >= half_h { cy + dy - half_h } else { 0u32 }
+                if py < h {
+                    set_px(mut fb, bx, py, 52u8, 198u8, 152u8)
+                    if bx + 1 < w { set_px(mut fb, bx + 1, py, 52u8, 198u8, 152u8) }
+                }
+            }
+        }
+        return move fb
+    }
+
+    // Distinct cinematic scene palette per asset hue/name so each clip has a unique filmstrip identity.
+    let style_id = asset.accent_hue % 360
+    let (sky_tr, sky_tg, sky_tb, sky_br, sky_bg, sky_bb, sun_r, sun_g, sun_b): (f64, f64, f64, f64, f64, f64, f64, f64, f64) =
+        if asset.kind == .Image {
+            (22.0, 28.0, 48.0, 62.0, 74.0, 124.0, 148.0, 196.0, 255.0)
+        } else if style_id >= 140 && style_id <= 185 {
+            // Deep Ocean Teal (02_product_broll.mp4)
+            (14.0, 52.0, 64.0, 34.0, 134.0, 132.0, 224.0, 255.0, 246.0)
+        } else if style_id > 185 {
+            // Twilight Violet Dusk (01_studio_intro.mp4)
+            (28.0, 34.0, 78.0, 138.0, 82.0, 152.0, 255.0, 232.0, 214.0)
+        } else {
+            // Golden Hour Sunset (03_outdoor_outro.mp4)
+            (46.0, 34.0, 74.0, 214.0, 116.0, 74.0, 255.0, 242.0, 206.0)
+        }
+
+    let horizon_y = (h.to_f64() * 0.62)
+    let sun_cx = w.to_f64() * 0.52
+    let sun_cy = horizon_y - h.to_f64() * 0.14
+    let sun_rad = h.to_f64() * 0.16
+
+    for y in 0..h {
+        let yf = y.to_f64()
+        let v = yf / std.num.max(1.0, (h - 1).to_f64())
+        for x in 0..w {
+            let xf = x.to_f64()
+            let u = xf / std.num.max(1.0, (w - 1).to_f64())
+
+            // Mountain silhouette contour
+            let m1 = horizon_y - h.to_f64() * (0.04 + 0.08 * std.f64.pow(std.f64.sin(u * 4.4 + 0.5), 2.0))
+            let m2 = horizon_y - h.to_f64() * (0.02 + 0.05 * std.f64.pow(std.f64.sin(u * 7.1 + 1.8), 2.0))
+
+            let r: f64 = 0.0
+            let g: f64 = 0.0
+            let b: f64 = 0.0
+
+            if yf < horizon_y {
+                let sky_t = std.num.clamp(yf / std.num.max(1.0, horizon_y), 0.0, 1.0)
+                r = sky_tr + (sky_br - sky_tr) * sky_t
+                g = sky_tg + (sky_bg - sky_tg) * sky_t
+                b = sky_tb + (sky_bb - sky_tb) * sky_t
+
+                // Soft glowing sun disc + halo
+                let dx = xf - sun_cx
+                let dy = yf - sun_cy
+                let dist = std.f64.sqrt(dx * dx + dy * dy)
+                if dist < sun_rad * 2.2 {
+                    let glow = std.f64.pow(std.num.clamp(1.0 - dist / (sun_rad * 2.2), 0.0, 1.0), 2.2)
+                    r = r + (sun_r - r) * glow * 0.72
+                    g = g + (sun_g - g) * glow * 0.72
+                    b = b + (sun_b - b) * glow * 0.72
+                }
+                if dist < sun_rad * 0.72 {
+                    r = sun_r
+                    g = sun_g
+                    b = sun_b
+                }
+                if yf >= m1 {
+                    r = r * 0.36
+                    g = g * 0.38
+                    b = b * 0.48
+                }
+                if yf >= m2 {
+                    r = r * 0.24
+                    g = g * 0.26
+                    b = b * 0.36
+                }
+            } else {
+                // Water reflection with shimmering sun column
+                let wt = std.num.clamp((yf - horizon_y) / std.num.max(1.0, h.to_f64() - horizon_y), 0.0, 1.0)
+                r = sky_br * (0.34 - 0.16 * wt)
+                g = sky_bg * (0.36 - 0.16 * wt)
+                b = sky_bb * (0.44 - 0.16 * wt)
+                let spread = sun_rad * (0.45 + wt * 0.95)
+                let dx = std.f64.abs(xf - sun_cx)
+                if dx < spread {
+                    let ripple = 0.5 + 0.5 * std.f64.sin(yf * 1.15 + u * 6.0)
+                    let col_k = (1.0 - dx / spread) * ripple * (0.75 - 0.45 * wt)
+                    r = r + (sun_r - r) * col_k
+                    g = g + (sun_g - g) * col_k
+                    b = b + (sun_b - b) * col_k
+                }
+            }
+
+            // Subtle cinema vignette
+            let vx = (u - 0.5) * 2.0
+            let vy = (v - 0.5) * 2.0
+            let vig = std.num.clamp(1.0 - (vx * vx + vy * vy) * 0.18, 0.55, 1.0)
+            set_px(
+                mut fb,
+                x,
+                y,
+                std.num.clamp(r * vig, 0.0, 255.0).to_u8(),
+                std.num.clamp(g * vig, 0.0, 255.0).to_u8(),
+                std.num.clamp(b * vig, 0.0, 255.0).to_u8(),
+            )
+        }
+    }
+    move fb
+}
+
+/// Render a detailed broadcast audio clip waveform strip (`w x h`) for timeline audio tracks.
+pub fn render_audio_waveform_strip(w: u32, h: u32, seed: f64) -> video_render.FrameRGBA {
+    let fb = video_render.FrameRGBA.filled(w, h, 22u8, 60u8, 50u8, 255u8)
+    for x in 0..w {
+        let u = x.to_f64() / std.num.max(1.0, w.to_f64())
+        let beat = 0.42 + 0.58 * std.f64.abs(std.f64.sin(u * 28.0 + seed))
+        let detail = 0.52 + 0.48 * std.f64.abs(std.f64.sin(u * 139.0 + seed * 2.1) * std.f64.cos(u * 77.0 - seed))
+        let env = std.num.clamp(u * 14.0, 0.25, 1.0) * std.num.clamp((1.0 - u) * 18.0, 0.3, 1.0)
+        let amp = std.num.clamp(beat * detail * env * 0.90, 0.08, 0.94)
+        let bar_h = std.f64.round(amp * (h.to_f64() - 2.0)).to_u32()
+        let y_top = if h > bar_h { h - bar_h } else { 0u32 }
+        for y in 0..h {
+            if y >= y_top {
+                let top_hi = y <= y_top + 1
+                if top_hi {
+                    set_px(mut fb, x, y, 134u8, 239u8, 202u8)
+                } else {
+                    set_px(mut fb, x, y, 64u8, 196u8, 158u8)
+                }
+            }
+        }
+    }
+    move fb
+}
+
+/// Render a Phosphor-Green Luma Waveform Scope (`w x h`) directly from the live preview frame.
+pub fn render_luma_waveform(src: video_render.FrameRGBA, w: u32, h: u32) -> video_render.FrameRGBA {
+    let fb = video_render.FrameRGBA.filled(w, h, 8u8, 10u8, 10u8, 255u8)
+    if w < 8 || h < 8 || src.width == 0 || src.height == 0 { return move fb }
+    for y in 0..h {
+        let is_grid = y == 4 || y == h - 5 || y == h / 2 || y == h / 4 || y == (h * 3) / 4
+        if is_grid {
+            for x in 0..w { set_px(mut fb, x, y, 28u8, 44u8, 34u8) }
+        }
+    }
+    let usable_h = (h - 10).to_f64()
+    let sy_step = std.num.max(1u32, src.height / 72)
+    for x in 0..w {
+        let sx = std.num.min(src.width - 1, (x.to_u64() * src.width.to_u64() / w.to_u64()).to_u32())
+        let sy: u32 = 0
+        while sy < src.height {
+            let (pr, pg, pb) = get_px(src, sx, sy)
+            let luma = (0.2126 * pr.to_f64() + 0.7152 * pg.to_f64() + 0.0722 * pb.to_f64()) / 255.0
+            let py = (h - 5).to_i64() - std.f64.round(std.num.clamp(luma, 0.0, 1.0) * usable_h).to_i64()
+            let py_u = std.num.clamp(py, 2i64, (h - 3).to_i64()).to_u32()
+            let (cr, cg, cb) = get_px(fb, x, py_u)
+            set_px(
+                mut fb,
+                x,
+                py_u,
+                std.num.min(180u32, cr.to_u32() + 20u32).to_u8(),
+                std.num.min(255u32, cg.to_u32() + 62u32).to_u8(),
+                std.num.min(170u32, cb.to_u32() + 26u32).to_u8(),
+            )
+            sy += sy_step
+        }
+    }
+    move fb
+}
+
+/// Render a circular YUV Chroma Vectorscope (`size x size`) directly from the live preview frame.
+pub fn render_vectorscope(src: video_render.FrameRGBA, size: u32, dark: bool) -> video_render.FrameRGBA {
+    let bg_r: u8 = if dark { 28u8 } else { 244u8 }
+    let bg_g: u8 = if dark { 30u8 } else { 246u8 }
+    let bg_b: u8 = if dark { 34u8 } else { 249u8 }
+    let fb = video_render.FrameRGBA.filled(size, size, bg_r, bg_g, bg_b, 255u8)
+    if size < 16 { return move fb }
+    let c = size.to_f64() * 0.5
+    let rad = c - 2.5
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x.to_f64() - c
+            let dy = y.to_f64() - c
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            if d <= rad + 0.8 {
+                if d > rad - 1.0 {
+                    set_px(mut fb, x, y, 52u8, 60u8, 68u8)
+                } else {
+                    let on_axis = std.f64.abs(dx) < 0.7 || std.f64.abs(dy) < 0.7
+                    let on_ring = std.f64.abs(d - rad * 0.5) < 0.7
+                    let on_skin = dx < 0.0 && dy < 0.0 && std.f64.abs(dx * 0.84 - dy * 0.54) < 0.85
+                    if on_skin {
+                        set_px(mut fb, x, y, 60u8, 46u8, 30u8)
+                    } else if on_axis || on_ring {
+                        set_px(mut fb, x, y, 24u8, 34u8, 30u8)
+                    } else {
+                        set_px(mut fb, x, y, 7u8, 9u8, 10u8)
+                    }
+                }
+            }
+        }
+    }
+    if src.width == 0 || src.height == 0 { return move fb }
+    let sx_step = std.num.max(1u32, src.width / 64)
+    let sy_step = std.num.max(1u32, src.height / 40)
+    let sy: u32 = 0
+    while sy < src.height {
+        let sx: u32 = 0
+        while sx < src.width {
+            let (pr, pg, pb) = get_px(src, sx, sy)
+            let rf = pr.to_f64() / 255.0
+            let gf = pg.to_f64() / 255.0
+            let bf = pb.to_f64() / 255.0
+            let cb = -0.168736 * rf - 0.331264 * gf + 0.5 * bf
+            let cr = 0.5 * rf - 0.418688 * gf - 0.081312 * bf
+            let vx = std.f64.round(c + cb * rad * 1.65).to_i64()
+            let vy = std.f64.round(c - cr * rad * 1.65).to_i64()
+            if vx >= 2 && vy >= 2 && vx < size.to_i64() - 2 && vy < size.to_i64() - 2 {
+                let ux = vx.to_u32()
+                let uy = vy.to_u32()
+                let (cr0, cg0, cb0) = get_px(fb, ux, uy)
+                set_px(
+                    mut fb,
+                    ux,
+                    uy,
+                    std.num.min(200u32, cr0.to_u32() + 34u32).to_u8(),
+                    std.num.min(255u32, cg0.to_u32() + 86u32).to_u8(),
+                    std.num.min(185u32, cb0.to_u32() + 42u32).to_u8(),
+                )
+            }
+            sx += sx_step
+        }
+        sy += sy_step
+    }
+    move fb
+}

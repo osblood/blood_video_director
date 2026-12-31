@@ -157,6 +157,19 @@ pub enum Msg {
     DismissToast
 }
 
+pub struct AssetThumb {
+    pub asset_id: str = ""
+    pub img: ui.ImageId = ui.ImageId.none()
+}
+
+pub enum TexSlot {
+    Monitor
+    Wave
+    LumaScope
+    VecScope
+    Thumb(str)
+}
+
 pub struct Model {
     pub theme: poraui.theme.Theme
     pub dark: bool = true
@@ -191,20 +204,42 @@ pub struct Model {
     pub toast_color: poraui.core.Color = .Accent
     pub preview_frame: video_render.FrameRGBA
     pub monitor_image: ui.ImageId = ui.ImageId.none()
+    pub wave_image: ui.ImageId = ui.ImageId.none()
+    pub luma_scope_image: ui.ImageId = ui.ImageId.none()
+    pub vec_scope_image: ui.ImageId = ui.ImageId.none()
+    pub asset_thumbs: Vec<AssetThumb> = []
+    pub pending_slots: Vec<TexSlot> = []
     pub release_images: Vec<ui.ImageId> = []
     pub preview_dirty: bool = true
+    pub thumbs_dirty: bool = true
+    pub wave_dirty: bool = true
+    pub scopes_dirty: bool = true
     pub last_tick_ns: u64 = 0
     pub win_w: f32 = 1280.0
     pub win_h: f32 = 820.0
 }
 
-pub fn make_theme(dark: bool) -> poraui.theme.Theme {
-    if dark { poraui.theme.Theme.skin(.Dark, .Default) } else { poraui.theme.Theme.skin(.Light, .Default) }
+pub fn Model.thumb_for_asset(m: Model, asset_id: str) -> ui.ImageId {
+    for th in m.asset_thumbs {
+        if th.asset_id == asset_id { return th.img }
+    }
+    ui.ImageId.none()
+}
+
+pub fn Model.set_thumb_for_asset(mut m: Model, asset_id: str, img: ui.ImageId) {
+    for i in 0..m.asset_thumbs.len() {
+        if m.asset_thumbs[i].asset_id == asset_id {
+            if !m.asset_thumbs[i].img.is_none() { m.release_images.push(m.asset_thumbs[i].img) }
+            m.asset_thumbs[i].img = img
+            return
+        }
+    }
+    m.asset_thumbs.push(AssetThumb { asset_id: asset_id.clone(), img })
 }
 
 pub fn Model.demo(dark: bool) -> Model {
     let sess = video_engine.Session.demo()
-    let frame = sess.render_preview_guided(480, 270, false)
+    let frame = sess.render_preview_guided(576, 324, false)
     let exp = video_doc.ExportSettings {
         output_path: "launch_reel_4k.mp4"
         width: 1920
@@ -227,7 +262,7 @@ pub fn Model.demo(dark: bool) -> Model {
 }
 
 pub fn Model.from_session(move sess: video_engine.Session, dark: bool) -> Model {
-    let frame = sess.render_preview_guided(480, 270, false)
+    let frame = sess.render_preview_guided(576, 324, false)
     let empty = sess.history.current.clips.is_empty()
     let exp = video_doc.ExportSettings {
         output_path: "export.mp4"
@@ -291,8 +326,9 @@ pub fn Model.for_scene(scene_name: str, dark: bool) -> Model {
 }
 
 pub fn Model.refresh_preview(mut m: Model) {
-    m.preview_frame = m.session.render_preview_guided(480, 270, m.show_guides)
+    m.preview_frame = m.session.render_preview_guided(576, 324, m.show_guides)
     m.preview_dirty = true
+    m.scopes_dirty = true
     let args = video_media.build_ffmpeg_export_args(m.session.history.current, m.export_settings)
     m.export_preview_cmd = "ffmpeg ${std.text.join(args, " ")}"
 }
@@ -308,8 +344,9 @@ pub fn Model.advance_playback(mut m: Model, dt_ms: i64) {
     } else {
         m.session.playhead_ms = next
     }
-    m.preview_frame = m.session.render_preview_guided(480, 270, m.show_guides)
+    m.preview_frame = m.session.render_preview_guided(576, 324, m.show_guides)
     m.preview_dirty = true
+    m.scopes_dirty = true
 }
 
 pub fn Model.push_toast(mut m: Model, title: str, body: str, color: poraui.core.Color) {
@@ -371,6 +408,7 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .ToggleTheme => {
             s.dark = !s.dark
             s.theme = make_theme(s.dark)
+            s.scopes_dirty = true
         }
         .ToggleGuides => {
             s.show_guides = !s.show_guides

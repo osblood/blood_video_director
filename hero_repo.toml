@@ -25,4 +25,22 @@ dependencies   = []
 [[services.binaries]]
 name        = "hvideo"
 server_args = ["--server"]
-description = "Headless binary RPC server (--server), service control commands, and video editing CLI."
+description = "Headless binary RPC server (--server), MCP stdio agent server (--mcp), service control commands, and video editing CLI."
+
+[[content]]
+name         = "blood_video_director_docs"
+path         = "docs"
+display      = "Blood Video Director Docs"
+description  = "Documentation collection for blood_video_director."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_video_director_manual"
+path         = "docs/blood_video_director_manual"
+display      = "Blood Video Director Manual"
+description  = "Engineering and user manual for Blood Video Director (hvideo / hvideo_ui): PoraUI studio, timeline editing, 169 effects, LUTs, masks, AI Director, CapCut import, CLI, MCP, and OSchema RPC."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []

@@ -239,7 +239,7 @@ pub fn Project.demo_project() -> Project {
             MediaAsset { id: "m_1", name: "01_studio_intro.mp4", path: "footage/01_studio_intro.mp4", kind: .Video, duration_ms: 6000, width: 1920, height: 1080, fps_num: 30, fps_den: 1, has_audio: true, accent_hue: 205 },
             MediaAsset { id: "m_2", name: "02_product_broll.mp4", path: "footage/02_product_broll.mp4", kind: .Video, duration_ms: 5500, width: 3840, height: 2160, fps_num: 60, fps_den: 1, has_audio: false, accent_hue: 165 },
             MediaAsset { id: "m_3", name: "03_outdoor_outro.mp4", path: "footage/03_outdoor_outro.mp4", kind: .Video, duration_ms: 5000, width: 1920, height: 1080, fps_num: 30, fps_den: 1, has_audio: true, accent_hue: 28 },
-            MediaAsset { id: "m_4", name: "synth_pulse_120bpm.wav", path: "audio/synth_pulse_120bpm.wav", kind: .Audio, duration_ms: 16500, width: 0, height: 0, fps_num: 0, fps_den: 1, has_audio: true, accent_hue: 280 },
+            MediaAsset { id: "m_4", name: "synth_pulse_120.wav", path: "audio/synth_pulse_120.wav", kind: .Audio, duration_ms: 16500, width: 0, height: 0, fps_num: 0, fps_den: 1, has_audio: true, accent_hue: 280 },
             MediaAsset { id: "m_5", name: "brand_logo_card.png", path: "graphics/brand_logo_card.png", kind: .Image, duration_ms: 3500, width: 1920, height: 1080, fps_num: 30, fps_den: 1, has_audio: false, accent_hue: 335 },
         ]
         tracks: [
@@ -294,7 +294,7 @@ pub fn Project.demo_project() -> Project {
                 text: "No watermark. No subscription. Built in Blood.", caption_style: .Pop, accent_hue: 190,
             },
             Clip {
-                id: "c_a1", track_id: "t_a1", asset_id: "m_4", name: "synth_pulse_120bpm.wav", kind: .Audio,
+                id: "c_a1", track_id: "t_a1", asset_id: "m_4", name: "synth_pulse_120.wav", kind: .Audio,
                 start_ms: 0, duration_ms: 14000, source_in_ms: 0, source_duration_ms: 16500,
                 volume: 0.85, accent_hue: 280,
                 effects: [video_effects.AppliedEffect { id: "concat.audio.voice_enhance", enabled: true, intensity: 0.8 }],

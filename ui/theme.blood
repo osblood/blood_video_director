@@ -1,0 +1,189 @@
+/// Broadcast-grade PoraUI studio theme and exact linear sRGB palette for Blood Video Director (`hvideo_ui`).
+/// Uses crisp 4px studio geometry (`ThemeDocument { radius: .Some(4.0), field_radius: .Some(4.0) }`),
+/// deep charcoal dark surfaces with Broadcast Blue accent, and matching Studio Light mode.
+namespace hvideo_ui
+
+/// Convert an sRGB channel byte (0..255) to straight linear sRGB float (0.0..1.0).
+pub fn srgb_byte_to_lin(b: u8) -> f32 {
+    let u = b.to_f32() / 255.0
+    if u <= 0.04045 { u / 12.92 } else { std.f64.pow((u.to_f64() + 0.055) / 1.055, 2.4).to_f32() }
+}
+
+/// Construct a linear `poraui.core.RgbaColor` from exact sRGB 0..255 bytes.
+pub fn rgba_hex(r: u8, g: u8, b: u8, a: f32 = 1.0) -> poraui.core.RgbaColor {
+    poraui.core.RgbaColor { r: srgb_byte_to_lin(r), g: srgb_byte_to_lin(g), b: srgb_byte_to_lin(b), a }
+}
+
+/// Construct a linear `ui.Color` from exact sRGB 0..255 bytes.
+pub fn ui_hex(r: u8, g: u8, b: u8, a: f32 = 1.0) -> ui.Color {
+    ui.Color { r: srgb_byte_to_lin(r), g: srgb_byte_to_lin(g), b: srgb_byte_to_lin(b), a }
+}
+
+/// Direct studio chrome palette for docked panes, 1px hairline seams, broadcast blue readouts,
+/// timeline clips, and stereo VU meters.
+pub struct StudioPalette {
+    pub dark: bool
+    pub well: ui.Color
+    pub chrome: ui.Color
+    pub panel: ui.Color
+    pub panel_header: ui.Color
+    pub lane_bg: ui.Color
+    pub bezel: ui.Color
+    pub border: ui.Color
+    pub field_bg: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub dim: ui.Color
+    pub blue: ui.Color
+    pub blue_bright: ui.Color
+    pub clip_video_hdr: ui.Color
+    pub clip_video_body: ui.Color
+    pub clip_title_hdr: ui.Color
+    pub clip_title_body: ui.Color
+    pub clip_caption_hdr: ui.Color
+    pub clip_caption_body: ui.Color
+    pub clip_audio_hdr: ui.Color
+    pub clip_audio_body: ui.Color
+    pub emerald: ui.Color
+    pub violet: ui.Color
+    pub amber: ui.Color
+    pub red: ui.Color
+    pub selected_ring: ui.Color
+}
+
+/// Resolve the broadcast studio palette for dark or light appearance.
+pub fn studio_palette(dark: bool) -> StudioPalette {
+    if dark {
+        StudioPalette {
+            dark: true
+            well: ui_hex(16, 17, 20)
+            chrome: ui_hex(24, 26, 30)
+            panel: ui_hex(28, 30, 34)
+            panel_header: ui_hex(35, 38, 44)
+            lane_bg: ui_hex(20, 22, 26)
+            bezel: ui_hex(10, 11, 13)
+            border: ui_hex(44, 48, 56)
+            field_bg: ui_hex(18, 20, 24)
+            text: ui_hex(232, 235, 240)
+            muted: ui_hex(139, 146, 160)
+            dim: ui_hex(98, 106, 120)
+            blue: ui_hex(37, 99, 235)
+            blue_bright: ui_hex(59, 130, 246)
+            clip_video_hdr: ui_hex(46, 92, 138)
+            clip_video_body: ui_hex(28, 54, 84)
+            clip_title_hdr: ui_hex(142, 98, 34)
+            clip_title_body: ui_hex(78, 54, 20)
+            clip_caption_hdr: ui_hex(92, 62, 138)
+            clip_caption_body: ui_hex(50, 36, 78)
+            clip_audio_hdr: ui_hex(34, 96, 78)
+            clip_audio_body: ui_hex(22, 60, 50)
+            emerald: ui_hex(16, 185, 129)
+            violet: ui_hex(139, 92, 246)
+            amber: ui_hex(234, 179, 8)
+            red: ui_hex(239, 68, 68)
+            selected_ring: ui_hex(244, 247, 252)
+        }
+    } else {
+        StudioPalette {
+            dark: false
+            well: ui_hex(216, 220, 228)
+            chrome: ui_hex(232, 235, 240)
+            panel: ui_hex(244, 246, 249)
+            panel_header: ui_hex(228, 232, 238)
+            lane_bg: ui_hex(236, 239, 244)
+            bezel: ui_hex(16, 18, 22)
+            border: ui_hex(200, 206, 216)
+            field_bg: ui_hex(255, 255, 255)
+            text: ui_hex(20, 24, 32)
+            muted: ui_hex(88, 96, 112)
+            dim: ui_hex(124, 132, 148)
+            blue: ui_hex(37, 99, 235)
+            blue_bright: ui_hex(29, 78, 216)
+            clip_video_hdr: ui_hex(48, 102, 156)
+            clip_video_body: ui_hex(34, 72, 112)
+            clip_title_hdr: ui_hex(180, 118, 28)
+            clip_title_body: ui_hex(136, 88, 20)
+            clip_caption_hdr: ui_hex(106, 72, 162)
+            clip_caption_body: ui_hex(78, 52, 122)
+            clip_audio_hdr: ui_hex(32, 116, 92)
+            clip_audio_body: ui_hex(24, 86, 68)
+            emerald: ui_hex(5, 150, 105)
+            violet: ui_hex(124, 58, 237)
+            amber: ui_hex(217, 119, 6)
+            red: ui_hex(220, 38, 38)
+            selected_ring: ui_hex(37, 99, 235)
+        }
+    }
+}
+
+/// Build the PoraUI `Theme` configured with Broadcast Blue accent, crisp 4px corners,
+/// and deep charcoal dark / clean light studio surfaces.
+pub fn make_theme(dark: bool) -> poraui.theme.Theme {
+    if dark {
+        let doc = poraui.theme.ThemeDocument {
+            appearance: .Dark
+            preset: .Cyan
+            background: .Some(rgba_hex(20, 21, 24))
+            foreground: .Some(rgba_hex(232, 235, 240))
+            muted: .Some(rgba_hex(139, 146, 160))
+            surface: .Some(rgba_hex(28, 30, 34))
+            surface_foreground: .Some(rgba_hex(232, 235, 240))
+            surface_secondary: .Some(rgba_hex(35, 38, 44))
+            surface_tertiary: .Some(rgba_hex(42, 46, 54))
+            default: .Some(rgba_hex(38, 42, 50))
+            default_foreground: .Some(rgba_hex(226, 230, 238))
+            fill: .Some(rgba_hex(32, 35, 42))
+            accent: .Some(rgba_hex(37, 99, 235))
+            accent_foreground: .Some(rgba_hex(255, 255, 255))
+            success: .Some(rgba_hex(16, 185, 129))
+            success_foreground: .Some(rgba_hex(255, 255, 255))
+            warning: .Some(rgba_hex(234, 179, 8))
+            danger: .Some(rgba_hex(239, 68, 68))
+            field: .Some(rgba_hex(20, 22, 26))
+            field_foreground: .Some(rgba_hex(232, 235, 240))
+            field_border: .Some(rgba_hex(44, 48, 56))
+            border: .Some(rgba_hex(44, 48, 56))
+            separator: .Some(rgba_hex(44, 48, 56))
+            focus: .Some(rgba_hex(59, 130, 246))
+            link: .Some(rgba_hex(59, 130, 246))
+            radius: .Some(4.0)
+            field_radius: .Some(4.0)
+            field_border_width: .Some(1.0)
+            font_xs: .Some(11.0)
+            font_sm: .Some(12.0)
+            font_md: .Some(13.0)
+        }
+        doc.resolve()
+    } else {
+        let doc = poraui.theme.ThemeDocument {
+            appearance: .Light
+            preset: .Cyan
+            background: .Some(rgba_hex(228, 231, 236))
+            foreground: .Some(rgba_hex(20, 24, 32))
+            muted: .Some(rgba_hex(88, 96, 112))
+            surface: .Some(rgba_hex(244, 246, 249))
+            surface_foreground: .Some(rgba_hex(20, 24, 32))
+            surface_secondary: .Some(rgba_hex(232, 235, 240))
+            surface_tertiary: .Some(rgba_hex(220, 224, 232))
+            default: .Some(rgba_hex(224, 228, 236))
+            default_foreground: .Some(rgba_hex(24, 28, 36))
+            accent: .Some(rgba_hex(37, 99, 235))
+            accent_foreground: .Some(rgba_hex(255, 255, 255))
+            success: .Some(rgba_hex(5, 150, 105))
+            success_foreground: .Some(rgba_hex(255, 255, 255))
+            field: .Some(rgba_hex(255, 255, 255))
+            field_foreground: .Some(rgba_hex(20, 24, 32))
+            field_border: .Some(rgba_hex(196, 202, 214))
+            border: .Some(rgba_hex(200, 206, 216))
+            separator: .Some(rgba_hex(200, 206, 216))
+            focus: .Some(rgba_hex(37, 99, 235))
+            radius: .Some(4.0)
+            field_radius: .Some(4.0)
+            field_border_width: .Some(1.0)
+            font_xs: .Some(11.0)
+            font_sm: .Some(12.0)
+            font_md: .Some(13.0)
+        }
+        doc.resolve()
+    }
+}

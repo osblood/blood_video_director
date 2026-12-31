@@ -226,28 +226,62 @@ pub fn render_frame_with_guides(proj: video_doc.Project, time_ms: i64, width: u3
                 let dx = (nx - 0.5) * 2.0
                 let dist = (dx * dx + dy * dy).sqrt()
 
-                let sky_hue = base_hue + nx * 28.0 + eff_u * 22.0
-                let sat = 0.48 + (1.0 - ny) * 0.25
-                let val = 0.22 + (1.0 - ny) * 0.55
-                let (sr, sg, sb) = hsv_to_rgb(sky_hue, sat, val)
+                // Cinematic twilight dusk backdrop (layered sky, glowing sun, layered mountain ridges, shimmering water reflection)
+                let sky_hue = base_hue + nx * 24.0 + eff_u * 14.0
+                let horizon_glow = std.num.max(0.0, 1.0 - (ny - 0.56).abs() * 3.2)
+                let sat = 0.42 + (1.0 - ny) * 0.22 + horizon_glow * 0.20
+                let val = 0.14 + (1.0 - ny) * 0.36 + horizon_glow * 0.38
+                let (sr, sg, sb) = hsv_to_rgb(sky_hue, std.num.min(0.95, sat), std.num.min(0.95, val))
+                // Warm sunset horizon blush
+                sr = std.num.min(255.0, sr + horizon_glow * 95.0)
+                sg = std.num.min(255.0, sg + horizon_glow * 42.0)
 
-                let orb_x = 0.22 + eff_u * 0.56
-                let orb_y = 0.44 + (eff_u * 3.14159).sin() * 0.10
+                // Sun / focal light orb moving gently across frame
+                let orb_x = 0.38 + eff_u * 0.26
+                let orb_y = 0.52 - (eff_u * 3.14159).sin() * 0.05
                 let odx = nx - orb_x
                 let ody = (ny - orb_y) * (hf / wf)
                 let od = (odx * odx + ody * ody).sqrt()
-                if od < 0.22 {
-                    let glow = (1.0 - od / 0.22) * (1.0 - od / 0.22)
-                    sr = std.num.min(255.0, sr + glow * 165.0)
-                    sg = std.num.min(255.0, sg + glow * 138.0)
-                    sb = std.num.min(255.0, sb + glow * 98.0)
+                if od < 0.095 {
+                    let core = std.num.clamp(1.0 - (od / 0.095) * (od / 0.095), 0.0, 1.0)
+                    sr = sr * (1.0 - core) + 255.0 * core
+                    sg = sg * (1.0 - core) + 242.0 * core
+                    sb = sb * (1.0 - core) + 205.0 * core
+                } else if od < 0.28 {
+                    let halo = (1.0 - od / 0.28) * (1.0 - od / 0.28)
+                    sr = std.num.min(255.0, sr + halo * 125.0)
+                    sg = std.num.min(255.0, sg + halo * 82.0)
+                    sb = std.num.min(255.0, sb + halo * 45.0)
                 }
 
-                let wave = 0.68 + ((nx * 5.0 + eff_u * 2.4).sin()) * 0.04
-                if ny > wave {
-                    sr = sr * 0.36
-                    sg = sg * 0.40
-                    sb = sb * 0.48
+                // Layered mountain ridges + calm dark water with sun reflection ripples
+                let ridge_far = 0.57 + (nx * 7.5 + eff_u * 0.6).sin() * 0.055 + (nx * 13.0).cos() * 0.022
+                let ridge_near = 0.63 + (nx * 5.2 - eff_u * 1.1).sin() * 0.045 + (nx * 11.0).sin() * 0.018
+                if ny > ridge_far && ny <= 0.67 {
+                    sr = sr * 0.42 + 16.0
+                    sg = sg * 0.36 + 18.0
+                    sb = sb * 0.48 + 32.0
+                }
+                if ny > ridge_near && ny <= 0.67 {
+                    sr = sr * 0.28 + 10.0
+                    sg = sg * 0.28 + 12.0
+                    sb = sb * 0.38 + 24.0
+                }
+                if ny > 0.67 {
+                    // Calm twilight water + golden shimmering reflection column under sun
+                    sr = 18.0 + horizon_glow * 24.0
+                    sg = 22.0 + horizon_glow * 18.0
+                    sb = 38.0 + horizon_glow * 16.0
+                    let ripple = ((ny * 90.0 + eff_u * 14.0).sin() * 0.5 + 0.5)
+                    let refl_w = 0.045 + (ny - 0.67) * 0.22
+                    let rdx = (nx - orb_x).abs()
+                    if rdx < refl_w {
+                        let rf = (1.0 - rdx / refl_w) * ripple * (1.0 - (ny - 0.67) * 1.6)
+                        let rf_c = std.num.clamp(rf, 0.0, 1.0)
+                        sr = std.num.min(255.0, sr + rf_c * 215.0)
+                        sg = std.num.min(255.0, sg + rf_c * 175.0)
+                        sb = std.num.min(255.0, sb + rf_c * 105.0)
+                    }
                 }
 
                 if glitch && (py % 14u32) < 2u32 {
