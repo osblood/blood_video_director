@@ -1,4 +1,4 @@
-/// Live RPC implementation of `blood_video_director.timeline`.
+/// Live RPC implementation of `blood_video_director.timeline` (full Concat-parity methods).
 namespace video_server.timeline
 
 priv fn failed(code: str, msg: str) -> rpcbin.Fault {
@@ -22,7 +22,16 @@ priv fn run_edit(project_id: str, cmd: video_doc.EditCommand) -> EditAck
     ack
 }
 
-pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.VideoStore } {
+priv fn parse_mask_shape(raw: str) -> video_core.MaskShape {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "rect" | "rectangle" => .Rectangle
+        "circle" | "oval" => .Circle
+        "linear" | "split" => .Linear
+        _ => .None
+    }
+}
+
+pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.VideoStore, std.sys.Fs, std.sys.Process } {
     fn timeline_clips(project_id: str) -> Vec<ClipInfo> fails { rpcbin.Fault } {
         video_server.require_caller()?
         let .Some(s) = video_server.VideoStore.get_proj(project_id) else {
@@ -31,6 +40,21 @@ pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.Vide
         let out: Vec<ClipInfo> = []
         for c in s.history.current.clips {
             out.push(video_server.clip_info_of(c))
+        }
+        out
+    }
+
+    fn effects_catalogue(query: str) -> Vec<EffectEntry> fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let out: Vec<EffectEntry> = []
+        for e in video_effects.search_catalogue(query, .None) {
+            out.push(EffectEntry {
+                id: e.id.clone()
+                name: e.name.clone()
+                category: e.category.clone()
+                kind: e.kind.label()
+                description: e.description.clone()
+            })
         }
         out
     }
@@ -58,6 +82,35 @@ pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.Vide
         })?
     }
 
+    fn sticker_add(request: StickerAdd) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let tid = if request.track_id.is_empty() { "t_title" } else { request.track_id.clone() }
+        run_edit(request.project_id, .AddStickerClip {
+            track_id: tid
+            start_ms: request.start_ms
+            duration_ms: request.duration_ms
+            sticker: video_core.StickerKind.from_name(request.sticker)
+        })?
+    }
+
+    fn clip_move(request: ClipMove) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .MoveClip {
+            clip_id: request.clip_id.clone()
+            track_id: request.track_id.clone()
+            start_ms: request.start_ms
+        })?
+    }
+
+    fn clip_trim(request: ClipTrim) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .TrimClip {
+            clip_id: request.clip_id.clone()
+            new_start_ms: request.new_start_ms
+            new_duration_ms: request.new_duration_ms
+        })?
+    }
+
     fn clip_split(request: ClipSplit) -> EditAck fails { rpcbin.Fault } {
         video_server.require_caller()?
         run_edit(request.project_id, .SplitClip { clip_id: request.clip_id.clone(), at_ms: request.at_ms })?
@@ -66,6 +119,62 @@ pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.Vide
     fn clip_delete(request: ClipDelete) -> EditAck fails { rpcbin.Fault } {
         video_server.require_caller()?
         run_edit(request.project_id, .DeleteClip { clip_id: request.clip_id.clone(), ripple: request.ripple })?
+    }
+
+    fn clip_transform(request: ClipTransformSet) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SetClipTransform {
+            clip_id: request.clip_id.clone()
+            transform: video_core.Transform2D {
+                x: request.x
+                y: request.y
+                scale_x: if request.scale > 0.05 { request.scale } else { 1.0 }
+                scale_y: if request.scale > 0.05 { request.scale } else { 1.0 }
+                rotation_deg: request.rotation_deg
+            }
+        })?
+    }
+
+    fn clip_mask(request: ClipMaskSet) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SetClipMask {
+            clip_id: request.clip_id.clone()
+            mask: video_core.ClipMask {
+                shape: parse_mask_shape(request.shape)
+                feather: std.num.clamp(request.feather, 0.0, 0.5)
+                invert: request.invert
+            }
+        })?
+    }
+
+    fn clip_chroma_key(request: ClipChromaSet) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SetClipChromaKey {
+            clip_id: request.clip_id.clone()
+            chroma: video_core.ChromaKey {
+                enabled: request.enabled
+                similarity: std.num.clamp(request.similarity, 0.05, 0.7)
+            }
+        })?
+    }
+
+    fn clip_lut(request: ClipLutSet) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SetClipLut {
+            clip_id: request.clip_id.clone()
+            lut_name: request.lut_name.clone()
+        })?
+    }
+
+    fn keyframe_set(request: KeyframeSet) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SetKeyframe {
+            clip_id: request.clip_id.clone()
+            prop: request.prop.clone()
+            time_frac: request.time_frac
+            value: request.value
+            easing: .EaseInOut
+        })?
     }
 
     fn effect_apply(request: ClipEffectAdd) -> EditAck fails { rpcbin.Fault } {
@@ -77,9 +186,75 @@ pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.Vide
         })?
     }
 
+    fn transition_set(request: ClipTransitionSet) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SetClipTransition {
+            clip_id: request.clip_id.clone()
+            transition_id: request.transition_id.clone()
+            duration_ms: request.duration_ms
+        })?
+    }
+
     fn transcript_cut_fillers(project_id: str) -> EditAck fails { rpcbin.Fault } {
         video_server.require_caller()?
         run_edit(project_id, .RemoveFillerWords)?
+    }
+
+    fn cut_to_beat(request: BeatCutRequest) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .CutToBeat { bpm: request.bpm })?
+    }
+
+    fn auto_shorts(project_id: str) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(project_id, .GenerateAutoShorts)?
+    }
+
+    fn template_apply(request: TemplateApply) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .ApplyTemplate(request.template_id.clone()))?
+    }
+
+    fn capcut_import(request: CapCutImport) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let loaded = video_engine.Session.from_capcut_file(request.json_path) catch { e => fail failed(e.code, e.message) }
+        let ack = EditAck {
+            summary: "Imported CapCut project '${loaded.history.current.title}'"
+            clip_count: loaded.history.current.clips.len()
+            duration_ms: loaded.history.current.duration_ms()
+        }
+        let _ = video_server.VideoStore.put_proj(request.project_id, move loaded)
+        ack
+    }
+
+    fn tts_voiceover(request: TtsRequest) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let wav = if request.output_wav.is_empty() { "voiceover.wav" } else { request.output_wav.clone() }
+        match video_media.generate_tts_voiceover(request.text, wav) {
+            .Ok(_) => ()
+            .Err(e) => fail failed("tts", e.message)
+        }
+        let .Some(s) = video_server.VideoStore.get_proj(request.project_id) else {
+            fail failed("not_found", "Project '${request.project_id}' not found")
+        }
+        let aid = s.history.current.mint_id("vo")
+        let _ = s.apply(.ImportAsset(video_doc.MediaAsset {
+            id: aid.clone()
+            name: "Voiceover TTS"
+            path: wav
+            kind: .Audio
+            duration_ms: 4000
+            has_audio: true
+            accent_hue: 280
+        })) catch { e => fail failed(e.code, e.message) }
+        let _ = s.apply(.AddClip { track_id: "t_a1", asset_id: aid, start_ms: s.playhead_ms, duration_ms: 4000 }) catch { e => fail failed(e.code, e.message) }
+        let ack = EditAck {
+            summary: "Generated TTS voiceover clip"
+            clip_count: s.history.current.clips.len()
+            duration_ms: s.history.current.duration_ms()
+        }
+        let _ = video_server.VideoStore.put_proj(request.project_id, move s)
+        ack
     }
 
     fn captions_export_srt(project_id: str) -> str fails { rpcbin.Fault } {

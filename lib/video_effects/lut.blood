@@ -1,0 +1,131 @@
+/// `.cube` 3D Color Lookup Table (LUT) parser, built-in cinema LUT presets, and trilinear RGB sampler.
+namespace video_effects
+
+pub struct CubeLut {
+    pub title: str = "Identity"
+    pub size: u32 = 2
+    pub entries: Vec<(f64, f64, f64)> = []
+}
+
+/// Parse an Adobe/Resolve `.cube` 3D LUT file.
+pub fn parse_cube_lut(raw: str) -> Option<CubeLut> {
+    let title = "Custom LUT"
+    let size: u32 = 0
+    let entries: Vec<(f64, f64, f64)> = []
+    for line0 in raw.replace("\r\n", "\n").split("\n") {
+        let line = line0.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("TITLE") {
+            title = line.replace("TITLE", "").trim().replace("\"", "")
+            continue
+        }
+        if line.starts_with("LUT_3D_SIZE") {
+            let parts = line.split(" ")
+            if parts.len() >= 2 {
+                size = (std.num.parse_u64(parts[parts.len() - 1].trim()) ?? 0).to_u32()
+            }
+            continue
+        }
+        if line.starts_with("DOMAIN_") || line.starts_with("LUT_1D_") { continue }
+        let nums: Vec<f64> = []
+        for tok in line.split(" ") {
+            let t = tok.trim()
+            if t.is_empty() { continue }
+            if (try std.num.parse_f64(t)) is .Ok(v) { nums.push(v) }
+        }
+        if nums.len() >= 3 {
+            entries.push((nums[0], nums[1], nums[2]))
+        }
+    }
+    let expected = size.to_u64() * size.to_u64() * size.to_u64()
+    if size < 2 || entries.len() < expected { return .None }
+    .Some(CubeLut { title: title, size: size, entries: move entries })
+}
+
+priv fn lerp3(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+}
+
+/// Sample a 3D `.cube` LUT using trilinear interpolation on normalized RGB in `0.0..=1.0`.
+pub fn CubeLut.sample(lut: CubeLut, r0: f64, g0: f64, b0: f64) -> (f64, f64, f64) {
+    if lut.size < 2 || lut.entries.is_empty() { return (r0, g0, b0) }
+    let max_idx = (lut.size - 1).to_f64()
+    let rf = std.num.clamp(r0, 0.0, 1.0) * max_idx
+    let gf = std.num.clamp(g0, 0.0, 1.0) * max_idx
+    let bf = std.num.clamp(b0, 0.0, 1.0) * max_idx
+
+    let r_lo = rf.floor().to_u64()
+    let g_lo = gf.floor().to_u64()
+    let b_lo = bf.floor().to_u64()
+    let sz = lut.size.to_u64()
+    let r_hi = std.num.min(r_lo + 1, sz - 1)
+    let g_hi = std.num.min(g_lo + 1, sz - 1)
+    let b_hi = std.num.min(b_lo + 1, sz - 1)
+
+    let fr = rf - r_lo.to_f64()
+    let fg = gf - g_lo.to_f64()
+    let fb = bf - b_lo.to_f64()
+
+    let c000 = lut.entries[(b_lo * sz + g_lo) * sz + r_lo]
+    let c100 = lut.entries[(b_lo * sz + g_lo) * sz + r_hi]
+    let c010 = lut.entries[(b_lo * sz + g_hi) * sz + r_lo]
+    let c110 = lut.entries[(b_lo * sz + g_hi) * sz + r_hi]
+    let c001 = lut.entries[(b_hi * sz + g_lo) * sz + r_lo]
+    let c101 = lut.entries[(b_hi * sz + g_lo) * sz + r_hi]
+    let c011 = lut.entries[(b_hi * sz + g_hi) * sz + r_lo]
+    let c111 = lut.entries[(b_hi * sz + g_hi) * sz + r_hi]
+
+    let c00 = lerp3(c000, c100, fr)
+    let c10 = lerp3(c010, c110, fr)
+    let c01 = lerp3(c001, c101, fr)
+    let c11 = lerp3(c011, c111, fr)
+    let c0 = lerp3(c00, c10, fg)
+    let c1 = lerp3(c01, c11, fg)
+    lerp3(c0, c1, fb)
+}
+
+/// Built-in cinema LUT presets (zero external files required).
+pub fn builtin_lut(name: str) -> Option<CubeLut> {
+    let low = std.text.ascii_lower_str(name.trim())
+    if low == "kodak2383" || low == "teal_orange" {
+        return .Some(CubeLut {
+            title: "Kodak 2383 Teal & Orange"
+            size: 2
+            entries: [
+                (0.02, 0.05, 0.09), (0.98, 0.30, 0.14),
+                (0.06, 0.88, 0.38), (1.00, 0.94, 0.25),
+                (0.04, 0.26, 0.94), (0.94, 0.26, 0.86),
+                (0.12, 0.92, 0.96), (1.00, 0.98, 0.94),
+            ]
+        })
+    }
+    if low == "fuji_eterna" || low == "cinema_matte" {
+        return .Some(CubeLut {
+            title: "Fuji Eterna Matte"
+            size: 2
+            entries: [
+                (0.06, 0.07, 0.08), (0.88, 0.24, 0.20),
+                (0.14, 0.82, 0.34), (0.92, 0.88, 0.36),
+                (0.12, 0.24, 0.82), (0.84, 0.28, 0.78),
+                (0.22, 0.84, 0.86), (0.94, 0.93, 0.90),
+            ]
+        })
+    }
+    if low == "cyber_neon" {
+        return .Some(CubeLut {
+            title: "Cyberpunk Neon"
+            size: 2
+            entries: [
+                (0.03, 0.01, 0.09), (1.00, 0.12, 0.45),
+                (0.04, 0.98, 0.72), (1.00, 0.95, 0.18),
+                (0.08, 0.32, 1.00), (1.00, 0.18, 0.96),
+                (0.08, 1.00, 1.00), (1.00, 0.96, 1.00),
+            ]
+        })
+    }
+    .None
+}
+
+pub fn builtin_lut_names() -> Vec<str> {
+    ["none", "kodak2383", "fuji_eterna", "cyber_neon"]
+}

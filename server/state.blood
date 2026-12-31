@@ -45,6 +45,7 @@ pub fn clip_info_of(c: video_doc.Clip) -> video_server.timeline.ClipInfo {
         .Image => "image"
         .Title => "title"
         .Caption => "caption"
+        .Sticker => "sticker"
         .ColorCard => "color_card"
     }
     video_server.timeline.ClipInfo {

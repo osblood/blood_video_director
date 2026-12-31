@@ -1,4 +1,4 @@
-# blood_video_director.timeline — clips, tracks, titles, captions, effects, and transcript edits
+# blood_video_director.timeline — full Concat-parity timeline, keyframes, masks, stickers, effects, AI, templates, and CapCut import
 
 Failed = {
   code: str
@@ -18,6 +18,14 @@ ClipInfo = {
   effect_count: u64
 }
 
+EffectEntry = {
+  id: str
+  name: str
+  category: str
+  kind: str
+  description: str
+}
+
 TitleAdd = {
   project_id: str
   track_id: str
@@ -34,6 +42,28 @@ CaptionAdd = {
   text: str
 }
 
+StickerAdd = {
+  project_id: str
+  track_id: str
+  start_ms: i64
+  duration_ms: i64
+  sticker: str
+}
+
+ClipMove = {
+  project_id: str
+  clip_id: str
+  track_id: str
+  start_ms: i64
+}
+
+ClipTrim = {
+  project_id: str
+  clip_id: str
+  new_start_ms: i64
+  new_duration_ms: i64
+}
+
 ClipSplit = {
   project_id: str
   clip_id: str
@@ -46,11 +76,77 @@ ClipDelete = {
   ripple: bool
 }
 
+ClipTransformSet = {
+  project_id: str
+  clip_id: str
+  x: f64
+  y: f64
+  scale: f64
+  rotation_deg: f64
+}
+
+ClipMaskSet = {
+  project_id: str
+  clip_id: str
+  shape: str
+  feather: f64
+  invert: bool
+}
+
+ClipChromaSet = {
+  project_id: str
+  clip_id: str
+  enabled: bool
+  similarity: f64
+}
+
+ClipLutSet = {
+  project_id: str
+  clip_id: str
+  lut_name: str
+}
+
+KeyframeSet = {
+  project_id: str
+  clip_id: str
+  prop: str
+  time_frac: f64
+  value: f64
+}
+
 ClipEffectAdd = {
   project_id: str
   clip_id: str
   effect_id: str
   intensity: f64
+}
+
+ClipTransitionSet = {
+  project_id: str
+  clip_id: str
+  transition_id: str
+  duration_ms: i64
+}
+
+BeatCutRequest = {
+  project_id: str
+  bpm: f64
+}
+
+TemplateApply = {
+  project_id: str
+  template_id: str
+}
+
+CapCutImport = {
+  project_id: str
+  json_path: str
+}
+
+TtsRequest = {
+  project_id: str
+  text: str
+  output_wav: str
 }
 
 EditAck = {
@@ -60,16 +156,31 @@ EditAck = {
 }
 
 service TimelineService {
-  version: "0.1.0"
-  description: "Inspect and edit timeline clips, titles, captions, effects, and transcript filler cuts."
+  version: "0.2.0"
+  description: "Full Concat-parity timeline editing, 169-effect catalogue, keyframes, masks, chroma key, LUTs, stickers, beat-cut, auto-shorts, TTS, templates, and CapCut import."
   auth: enforced
 
-  timeline_clips(project_id: str)        -> [ClipInfo] error: Failed @auth("video.timeline") @readonly # list clips on the timeline
-  title_add(request: TitleAdd)           -> EditAck    error: Failed @auth("video.timeline") # add a title overlay clip
-  caption_add(request: CaptionAdd)       -> EditAck    error: Failed @auth("video.timeline") # add a caption clip
-  clip_split(request: ClipSplit)         -> EditAck    error: Failed @auth("video.timeline") # split a clip at a millisecond timestamp
-  clip_delete(request: ClipDelete)       -> EditAck    error: Failed @auth("video.timeline") # delete or ripple-delete a clip
-  effect_apply(request: ClipEffectAdd)   -> EditAck    error: Failed @auth("video.timeline") # apply a built-in filter, effect, or audio FX to a clip
-  transcript_cut_fillers(project_id: str)-> EditAck    error: Failed @auth("video.timeline") # remove filler words from the transcript
-  captions_export_srt(project_id: str)   -> str        error: Failed @auth("video.timeline") @readonly # export caption track as SubRip .srt
+  timeline_clips(project_id: str)          -> [ClipInfo]    error: Failed @auth("video.timeline") @readonly # list clips on the timeline
+  effects_catalogue(query: str)            -> [EffectEntry]               @auth("video.timeline") @readonly # search all 169 built-in filters, effects, transitions, and audio FX
+  title_add(request: TitleAdd)             -> EditAck       error: Failed @auth("video.timeline") # add a styled title overlay clip
+  caption_add(request: CaptionAdd)         -> EditAck       error: Failed @auth("video.timeline") # add an animated caption clip
+  sticker_add(request: StickerAdd)         -> EditAck       error: Failed @auth("video.timeline") # add a vector sticker clip
+  clip_move(request: ClipMove)             -> EditAck       error: Failed @auth("video.timeline") # move a clip to a new start time or track
+  clip_trim(request: ClipTrim)             -> EditAck       error: Failed @auth("video.timeline") # trim a clip's start and duration
+  clip_split(request: ClipSplit)           -> EditAck       error: Failed @auth("video.timeline") # split a clip at a millisecond timestamp
+  clip_delete(request: ClipDelete)         -> EditAck       error: Failed @auth("video.timeline") # delete or ripple-delete a clip
+  clip_transform(request: ClipTransformSet)-> EditAck       error: Failed @auth("video.timeline") # set position, scale, and rotation
+  clip_mask(request: ClipMaskSet)          -> EditAck       error: Failed @auth("video.timeline") # configure a spatial mask (none, rect, circle, linear)
+  clip_chroma_key(request: ClipChromaSet)  -> EditAck       error: Failed @auth("video.timeline") # toggle green-screen chroma key
+  clip_lut(request: ClipLutSet)            -> EditAck       error: Failed @auth("video.timeline") # apply a 3D LUT preset
+  keyframe_set(request: KeyframeSet)       -> EditAck       error: Failed @auth("video.timeline") # set an animated keyframe on a clip property
+  effect_apply(request: ClipEffectAdd)     -> EditAck       error: Failed @auth("video.timeline") # apply any of the 169 built-in filters, effects, or audio FX
+  transition_set(request: ClipTransitionSet)-> EditAck      error: Failed @auth("video.timeline") # set clip-in transition
+  transcript_cut_fillers(project_id: str)  -> EditAck       error: Failed @auth("video.timeline") # remove filler words from the transcript
+  cut_to_beat(request: BeatCutRequest)     -> EditAck       error: Failed @auth("video.timeline") # align timeline cuts to BPM beat bars
+  auto_shorts(project_id: str)             -> EditAck       error: Failed @auth("video.timeline") # reframe timeline into a 9:16 vertical short with Karaoke captions
+  template_apply(request: TemplateApply)   -> EditAck       error: Failed @auth("video.timeline") # load a built-in project template
+  capcut_import(request: CapCutImport)     -> EditAck       error: Failed @auth("video.timeline") # import a CapCut draft_content.json project
+  tts_voiceover(request: TtsRequest)       -> EditAck       error: Failed @auth("video.timeline") # generate a local TTS voiceover clip and place on audio track
+  captions_export_srt(project_id: str)     -> str           error: Failed @auth("video.timeline") @readonly # export caption track as SubRip .srt
 }

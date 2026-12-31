@@ -7,13 +7,15 @@ priv const ABOUT_LINE: str = "Frame-accurate non-linear video editor & headless 
 
 priv const OWN_HELP: str = "
   --server [NAME]                  run the headless binary RPC server (default: blood_video_director)
+  --mcp                            run stdio MCP JSON-RPC 2.0 server for AI agents (Concat --mcp parity)
   new <OUT.bvideo> [--demo]        create a blank or studio demo .bvideo project
   info <PROJECT.bvideo> [--json]   inspect project resolution, fps, duration, tracks, and clips
   probe <MEDIA_FILE>               probe a video/audio file with ffprobe
-  catalogue                        list built-in filters, effects, transitions, and audio FX
+  catalogue [QUERY]                list all 169 built-in Concat filters, effects, transitions, and audio FX
+  capcut-import <DRAFT.json> <OUT> import a CapCut draft_content.json into .bvideo
   srt <PROJECT.bvideo>             export caption track as SubRip (.srt)
   render-frame <IN> <OUT.ppm>      render a composited software preview frame
-  export <IN> <OUT.mp4> [--dry-run] plan or execute an FFmpeg export
+  export <IN> <OUT.mp4> [--dry-run] plan or execute a multi-clip FFmpeg export
 "
 
 priv fn about(carried: rpcbin.Carried) -> command_line.About {
@@ -95,6 +97,9 @@ priv fn run_server(service_name: str, about: command_line.About) -> u8
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, Inside } {
         let args = std.os.args()
+        if !args.is_empty() && args[0] == "--mcp" {
+            return run_mcp_stdio()
+        }
         let ab = about(carried())
         if command_line.standard(ab, args) is .Some(code) { return code }
         if args[0] == "--server" {

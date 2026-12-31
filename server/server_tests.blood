@@ -5,7 +5,7 @@ priv fn admin_caller() -> rpcbin.SessionInfo {
     rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, box: true, admin: true, user_key: .Some("test-admin"), ends_at: rpcbin.Time { secs: 0 } }
 }
 
-priv fn run_rpc_suite(mu: std.sync.Mutex<WorkspaceState>) needs { std.sys.Fs } fails { rpcbin.Fault } {
+priv fn run_rpc_suite(mu: std.sync.Mutex<WorkspaceState>) needs { std.sys.Fs, std.sys.Process } fails { rpcbin.Fault } {
     provide { rpcbin.Caller.Is(admin_caller()), VideoStore.Memory(mu) } {
         provide { video_server.system.SystemApi.Live, video_server.project.ProjectApi.Live, video_server.timeline.TimelineApi.Live } {
             let alive = video_server.system.SystemApi.ping()?
@@ -41,12 +41,14 @@ priv fn run_rpc_suite(mu: std.sync.Mutex<WorkspaceState>) needs { std.sys.Fs } f
 
 test "project, timeline, and system rpc workflow in memory" {
     let mu: std.sync.Mutex<WorkspaceState> = std.sync.Mutex.new(WorkspaceState.new())
-    provide { std.sys.MemFs } {
-        let ok = match (try run_rpc_suite(mu)) {
-            .Ok(_) => true
-            .Err(_) => false
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            let ok = match (try run_rpc_suite(mu)) {
+                .Ok(_) => true
+                .Err(_) => false
+            }
+            assert ok
         }
-        assert ok
     }
     let _ = std.sync.Mutex.into_inner(move mu)
 }

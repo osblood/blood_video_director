@@ -1,4 +1,4 @@
-/// Elm-style `Model`, `Msg`, and `ui.App` state machine for `hvideo_ui` (Blood Video Director).
+/// Elm-style `Model`, `Msg`, and `ui.App` state machine for `hvideo_ui` (complete Concat parity on PoraUI).
 namespace hvideo_ui
 
 @derive(Copy, Eq)
@@ -8,6 +8,7 @@ pub enum LeftTab {
     Transitions
     Titles
     Transcript
+    Templates
 }
 
 @derive(Copy, Eq)
@@ -27,6 +28,14 @@ pub enum ModalKind {
     Shortcuts
 }
 
+@derive(Copy, Eq)
+pub enum DragPhase {
+    Start
+    Move
+    End
+    Cancel
+}
+
 pub struct DirItem {
     pub name: str = ""
     pub full_path: str = ""
@@ -37,12 +46,16 @@ pub struct DirItem {
 pub enum PendingIo {
     ListDir(str)
     ImportFile(str)
+    ImportCapCut(str)
+    GenerateTts(str)
+    AutoTranscribe
     ExportVideo(video_doc.ExportSettings)
 }
 
 pub enum Msg {
     Noop
     ToggleTheme
+    ToggleGuides
     Undo
     Redo
     ToggleMagnetic
@@ -56,40 +69,75 @@ pub enum Msg {
     TickPlay(i64)
     SeekMs(i64)
     ScrubSeconds(f32)
+    RulerDrag(DragPhase, f32)
+    CanvasDrag(DragPhase, f32, f32)
     StepFrames(i64)
     JumpCut(bool)
     GoHome
     GoEnd
     SelectClip(str)
     SplitAtPlayhead
+    TrimLeftQ
+    TrimRightW
+    CopySelected
+    PasteClipboard
+    NudgeClip(i64)
+    ExtendClip(i64)
     DeleteSelected(bool)
     DuplicateSelected
     AddClipFromAsset(str)
     AddNewTitle
     AddNewCaption
+    AddSticker(video_core.StickerKind)
+    AddNewTrack(video_doc.TrackKind)
+    SetFxSearch(str)
     ApplyEffect(str)
     ToggleEffect(str)
     RemoveEffect(str)
     ApplyTransition(str)
     SetSpeed(f64)
+    ToggleReverse
     SetOpacity(f32)
+    SetPosX(f32)
+    SetPosY(f32)
+    SetScale(f32)
+    SetCropLeft(f32)
+    SetCropRight(f32)
     CycleBlendMode
     ToggleFreeze
+    AddKeyframe(str)
+    ClearClipKeyframes
     SetExposure(f32)
     SetContrast(f32)
     SetSaturation(f32)
     SetTemperature(f32)
+    SetTint(f32)
     SetVignette(f32)
+    SetLut(str)
+    ToggleChromaKey
+    SetChromaSimilarity(f32)
+    ToggleBgRemoval
+    SetMaskShape(video_core.MaskShape)
+    SetMaskFeather(f32)
+    ToggleMaskInvert
+    SetStabilize(f32)
     ResetGrade
     SetVolume(f32)
     ToggleClipMute
     SetClipText(str)
+    SetTextStyle(str)
     CycleCaptionStyle
     ToggleTrackMute(str)
     ToggleTrackLock(str)
     ToggleTrackHidden(str)
     ToggleTranscriptWord(str)
     CutFillerWords
+    RunAutoTranscribe
+    CutToBeat(f64)
+    RunAutoShorts
+    SetTtsText(str)
+    RunGenerateTts
+    ApplyTemplate(str)
     ZoomTimelineIn
     ZoomTimelineOut
     SetNewTitle(str)
@@ -112,12 +160,16 @@ pub enum Msg {
 pub struct Model {
     pub theme: poraui.theme.Theme
     pub dark: bool = true
+    pub show_guides: bool = false
     pub session: video_engine.Session
+    pub clipboard_clip: Option<video_doc.Clip> = .None
     pub empty_mode: bool = false
     pub razor_mode: bool = false
     pub left_tab: LeftTab = .Media
     pub inspector_tab: InspectorTab = .Video
     pub modal: ModalKind = .None
+    pub fx_search: str = ""
+    pub tts_text: str = "Welcome to Blood Video Director — local, fast, and watermark free."
     pub new_title: str = "My Video Cut"
     pub new_preset: video_core.AspectPreset = .Landscape1080p
     pub home: str = ""
@@ -128,7 +180,12 @@ pub struct Model {
     pub export_settings: video_doc.ExportSettings = video_doc.ExportSettings {}
     pub export_preview_cmd: str = ""
     pub pending_io: Option<PendingIo> = .None
-    pub status: str = "Press Play (Space) or scrub the slider to preview"
+    pub drag_origin_x: f32 = 0.0
+    pub drag_origin_y: f32 = 0.0
+    pub drag_clip_x: f64 = 0.0
+    pub drag_clip_y: f64 = 0.0
+    pub audio_seek_gen: u64 = 0
+    pub status: str = "Press Play (Space) or drag ruler/canvas • 169 Concat effects loaded"
     pub toast_title: str = ""
     pub toast_body: str = ""
     pub toast_color: poraui.core.Color = .Accent
@@ -147,7 +204,7 @@ pub fn make_theme(dark: bool) -> poraui.theme.Theme {
 
 pub fn Model.demo(dark: bool) -> Model {
     let sess = video_engine.Session.demo()
-    let frame = sess.render_preview(480, 270)
+    let frame = sess.render_preview_guided(480, 270, false)
     let exp = video_doc.ExportSettings {
         output_path: "launch_reel_4k.mp4"
         width: 1920
@@ -170,7 +227,7 @@ pub fn Model.demo(dark: bool) -> Model {
 }
 
 pub fn Model.from_session(move sess: video_engine.Session, dark: bool) -> Model {
-    let frame = sess.render_preview(480, 270)
+    let frame = sess.render_preview_guided(480, 270, false)
     let empty = sess.history.current.clips.is_empty()
     let exp = video_doc.ExportSettings {
         output_path: "export.mp4"
@@ -234,7 +291,7 @@ pub fn Model.for_scene(scene_name: str, dark: bool) -> Model {
 }
 
 pub fn Model.refresh_preview(mut m: Model) {
-    m.preview_frame = m.session.render_preview(480, 270)
+    m.preview_frame = m.session.render_preview_guided(480, 270, m.show_guides)
     m.preview_dirty = true
     let args = video_media.build_ffmpeg_export_args(m.session.history.current, m.export_settings)
     m.export_preview_cmd = "ffmpeg ${std.text.join(args, " ")}"
@@ -245,8 +302,13 @@ pub fn Model.advance_playback(mut m: Model, dt_ms: i64) {
     let dur = m.session.history.current.duration_ms()
     let max_t = if dur > 0 { dur } else { 10000i64 }
     let next = m.session.playhead_ms + dt_ms
-    m.session.playhead_ms = if next >= max_t { 0i64 } else { next }
-    m.preview_frame = m.session.render_preview(480, 270)
+    if next >= max_t {
+        m.session.playhead_ms = 0
+        m.audio_seek_gen += 1
+    } else {
+        m.session.playhead_ms = next
+    }
+    m.preview_frame = m.session.render_preview_guided(480, 270, m.show_guides)
     m.preview_dirty = true
 }
 
@@ -310,6 +372,11 @@ priv fn update_model(mut s: Model, move msg: Msg) {
             s.dark = !s.dark
             s.theme = make_theme(s.dark)
         }
+        .ToggleGuides => {
+            s.show_guides = !s.show_guides
+            s.status = if s.show_guides { "Preview axis & safe-area guides ON (S)" } else { "Preview guides OFF" }
+            s.refresh_preview()
+        }
         .Undo => {
             if s.session.undo() {
                 s.status = "Undid last edit"
@@ -339,6 +406,7 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .TogglePlay => {
             s.session.playing = !s.session.playing
             s.last_tick_ns = 0
+            s.audio_seek_gen += 1
             if s.session.playing {
                 let dur = s.session.history.current.duration_ms()
                 if dur > 0 && s.session.playhead_ms >= dur - 50 { s.session.playhead_ms = 0 }
@@ -351,29 +419,70 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .TickPlay(dt_ms) => s.advance_playback(dt_ms)
         .SeekMs(ms) => {
             s.session.seek_ms(ms)
+            s.audio_seek_gen += 1
             s.refresh_preview()
         }
         .ScrubSeconds(secs) => {
             let ms = (secs.to_f64() * 1000.0).to_i64()
             s.session.seek_ms(ms)
+            s.audio_seek_gen += 1
             s.refresh_preview()
+        }
+        .RulerDrag(phase, frac) => {
+            if phase == .Start || phase == .Move {
+                let dur = std.num.max(1000i64, s.session.history.current.duration_ms())
+                let ms = (std.num.clamp(frac.to_f64(), 0.0, 1.0) * dur.to_f64()).to_i64()
+                s.session.seek_ms(ms)
+                s.audio_seek_gen += 1
+                s.refresh_preview()
+            }
+        }
+        .CanvasDrag(phase, nx, ny) => {
+            if s.session.selected_clip() is .Some(c) {
+                match phase {
+                    .Start => {
+                        s.drag_origin_x = nx
+                        s.drag_origin_y = ny
+                        s.drag_clip_x = c.transform.x
+                        s.drag_clip_y = c.transform.y
+                    }
+                    .Move => {
+                        let tr = c.transform
+                        tr.x = std.num.clamp(s.drag_clip_x + (nx - s.drag_origin_x).to_f64(), -0.8, 0.8)
+                        tr.y = std.num.clamp(s.drag_clip_y + (ny - s.drag_origin_y).to_f64(), -0.8, 0.8)
+                        if s.session.history.current.find_clip_idx(c.id) is .Some(ci) {
+                            s.session.history.current.clips[ci].transform = tr
+                            s.status = "Moved '${c.name}' to (${(tr.x * 100.0).round().to_i64()}%, ${(tr.y * 100.0).round().to_i64()}%)"
+                            s.refresh_preview()
+                        }
+                    }
+                    .End => {
+                        apply_edit(mut s, .SetClipTransform { clip_id: c.id, transform: c.transform })
+                    }
+                    .Cancel => ()
+                }
+            }
         }
         .StepFrames(d) => {
             s.session.playing = false
             s.session.step_frames(d)
+            s.audio_seek_gen += 1
             s.refresh_preview()
         }
         .JumpCut(fwd) => {
             s.session.jump_cut(fwd)
+            s.audio_seek_gen += 1
             s.refresh_preview()
         }
         .GoHome => {
             s.session.seek_ms(0)
+            s.audio_seek_gen += 1
             s.refresh_preview()
         }
         .GoEnd => {
             let dur = s.session.history.current.duration_ms()
             s.session.seek_ms(dur)
+            s.audio_seek_gen += 1
             s.refresh_preview()
         }
         .SelectClip(cid) => {
@@ -393,6 +502,40 @@ priv fn update_model(mut s: Model, move msg: Msg) {
                     s.status = e.message.clone()
                     s.push_toast("Cannot Split", e.message, .Warning)
                 }
+            }
+        }
+        .TrimLeftQ => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .TrimLeftToPlayhead { clip_id: cid, at_ms: s.session.playhead_ms })
+            }
+        }
+        .TrimRightW => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .TrimRightToPlayhead { clip_id: cid, at_ms: s.session.playhead_ms })
+            }
+        }
+        .CopySelected => {
+            if s.session.selected_clip() is .Some(c) {
+                s.clipboard_clip = .Some(c.clone())
+                s.status = "Copied '${c.name}'"
+                s.push_toast("Copied", c.name, .Accent)
+            }
+        }
+        .PasteClipboard => {
+            if s.clipboard_clip.clone() is .Some(c) {
+                apply_edit(mut s, .PasteClip { clip: c, start_ms: s.session.playhead_ms })
+            }
+        }
+        .NudgeClip(delta_ms) => {
+            if s.session.selected_clip() is .Some(c) {
+                let next_s = std.num.max(0i64, c.start_ms + delta_ms)
+                apply_edit(mut s, .MoveClip { clip_id: c.id, track_id: c.track_id, start_ms: next_s })
+            }
+        }
+        .ExtendClip(delta_ms) => {
+            if s.session.selected_clip() is .Some(c) {
+                let next_d = std.num.max(200i64, c.duration_ms + delta_ms)
+                apply_edit(mut s, .TrimClip { clip_id: c.id, new_start_ms: c.start_ms, new_duration_ms: next_d })
             }
         }
         .DeleteSelected(ripple) => {
@@ -426,6 +569,12 @@ priv fn update_model(mut s: Model, move msg: Msg) {
             let st = s.session.playhead_ms
             apply_edit(mut s, .AddCaptionClip { track_id: "t_cap", start_ms: st, duration_ms: 2500, text: "New caption line", style: .Karaoke })
         }
+        .AddSticker(kind) => {
+            let st = s.session.playhead_ms
+            apply_edit(mut s, .AddStickerClip { track_id: "t_title", start_ms: st, duration_ms: 3000, sticker: kind })
+        }
+        .AddNewTrack(kind) => apply_edit(mut s, .AddTrack { name: "", kind: kind })
+        .SetFxSearch(q) => s.fx_search = q
         .ApplyEffect(eid) => {
             if s.session.selected_clip_id.clone() is .Some(cid) {
                 apply_edit(mut s, .AddClipEffect { clip_id: cid, effect_id: eid, intensity: 0.8 })
@@ -453,9 +602,50 @@ priv fn update_model(mut s: Model, move msg: Msg) {
                 apply_edit(mut s, .SetClipSpeed { clip_id: cid, speed: sp })
             }
         }
+        .ToggleReverse => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipReverse(cid))
+            }
+        }
         .SetOpacity(op) => {
             if s.session.selected_clip_id.clone() is .Some(cid) {
                 apply_edit(mut s, .SetClipOpacity { clip_id: cid, opacity: op.to_f64() })
+            }
+        }
+        .SetPosX(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let tr = c.transform
+                tr.x = v.to_f64()
+                apply_edit(mut s, .SetClipTransform { clip_id: c.id, transform: tr })
+            }
+        }
+        .SetPosY(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let tr = c.transform
+                tr.y = v.to_f64()
+                apply_edit(mut s, .SetClipTransform { clip_id: c.id, transform: tr })
+            }
+        }
+        .SetScale(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let tr = c.transform
+                tr.scale_x = v.to_f64()
+                tr.scale_y = v.to_f64()
+                apply_edit(mut s, .SetClipTransform { clip_id: c.id, transform: tr })
+            }
+        }
+        .SetCropLeft(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let tr = c.transform
+                tr.crop_left = v.to_f64()
+                apply_edit(mut s, .SetClipTransform { clip_id: c.id, transform: tr })
+            }
+        }
+        .SetCropRight(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let tr = c.transform
+                tr.crop_right = v.to_f64()
+                apply_edit(mut s, .SetClipTransform { clip_id: c.id, transform: tr })
             }
         }
         .CycleBlendMode => {
@@ -466,6 +656,25 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .ToggleFreeze => {
             if s.session.selected_clip_id.clone() is .Some(cid) {
                 apply_edit(mut s, .FreezeClip(cid))
+            }
+        }
+        .AddKeyframe(prop) => {
+            if s.session.selected_clip() is .Some(c) {
+                let dur = if c.duration_ms > 0 { c.duration_ms.to_f64() } else { 1000.0 }
+                let frac = std.num.clamp((s.session.playhead_ms - c.start_ms).to_f64() / dur, 0.0, 1.0)
+                let val = match prop {
+                    "opacity" => c.opacity
+                    "scale" => c.transform.scale_x
+                    "x" => c.transform.x
+                    "y" => c.transform.y
+                    _ => 1.0
+                }
+                apply_edit(mut s, .SetKeyframe { clip_id: c.id, prop: prop, time_frac: frac, value: val, easing: .EaseInOut })
+            }
+        }
+        .ClearClipKeyframes => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .ClearKeyframes { clip_id: cid, prop: "all" })
             }
         }
         .SetExposure(v) => {
@@ -496,11 +705,68 @@ priv fn update_model(mut s: Model, move msg: Msg) {
                 apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
             }
         }
+        .SetTint(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let g = c.grade
+                g.tint = v.to_f64()
+                apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
         .SetVignette(v) => {
             if s.session.selected_clip() is .Some(c) {
                 let g = c.grade
                 g.vignette = v.to_f64()
                 apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
+        .SetLut(name) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipLut { clip_id: cid, lut_name: name })
+            }
+        }
+        .ToggleChromaKey => {
+            if s.session.selected_clip() is .Some(c) {
+                let ck = c.chroma_key
+                ck.enabled = !ck.enabled
+                apply_edit(mut s, .SetClipChromaKey { clip_id: c.id, chroma: ck })
+            }
+        }
+        .SetChromaSimilarity(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let ck = c.chroma_key
+                ck.similarity = v.to_f64()
+                apply_edit(mut s, .SetClipChromaKey { clip_id: c.id, chroma: ck })
+            }
+        }
+        .ToggleBgRemoval => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .ToggleBgRemoval(cid))
+            }
+        }
+        .SetMaskShape(sh) => {
+            if s.session.selected_clip() is .Some(c) {
+                let mk = c.mask
+                mk.shape = sh
+                apply_edit(mut s, .SetClipMask { clip_id: c.id, mask: mk })
+            }
+        }
+        .SetMaskFeather(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let mk = c.mask
+                mk.feather = v.to_f64()
+                apply_edit(mut s, .SetClipMask { clip_id: c.id, mask: mk })
+            }
+        }
+        .ToggleMaskInvert => {
+            if s.session.selected_clip() is .Some(c) {
+                let mk = c.mask
+                mk.invert = !mk.invert
+                apply_edit(mut s, .SetClipMask { clip_id: c.id, mask: mk })
+            }
+        }
+        .SetStabilize(v) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipStabilize { clip_id: cid, strength: v.to_f64() })
             }
         }
         .ResetGrade => {
@@ -523,6 +789,11 @@ priv fn update_model(mut s: Model, move msg: Msg) {
                 apply_edit(mut s, .SetClipText { clip_id: cid, text: txt })
             }
         }
+        .SetTextStyle(stid) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipTextStyle { clip_id: cid, style_id: stid })
+            }
+        }
         .CycleCaptionStyle => {
             if s.session.selected_clip() is .Some(c) {
                 if s.session.history.current.find_clip_idx(c.id) is .Some(ci) {
@@ -539,6 +810,33 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .CutFillerWords => {
             apply_edit(mut s, .RemoveFillerWords)
             s.push_toast("Transcript Cleaned", s.status.clone(), .Success)
+        }
+        .RunAutoTranscribe => {
+            s.pending_io = .Some(.AutoTranscribe)
+            s.status = "Transcribing timeline speech..."
+        }
+        .CutToBeat(bpm) => {
+            apply_edit(mut s, .CutToBeat { bpm: bpm })
+            s.push_toast("Cut to the Beat", s.status.clone(), .Success)
+        }
+        .RunAutoShorts => {
+            apply_edit(mut s, .GenerateAutoShorts)
+            s.push_toast("Auto-Shorts 9:16", s.status.clone(), .Success)
+        }
+        .SetTtsText(txt) => s.tts_text = txt
+        .RunGenerateTts => {
+            let txt = s.tts_text.trim()
+            if !txt.is_empty() {
+                s.pending_io = .Some(.GenerateTts(txt))
+                s.status = "Synthesizing local TTS voiceover..."
+            }
+        }
+        .ApplyTemplate(tid) => {
+            apply_edit(mut s, .ApplyTemplate(tid))
+            if !s.session.history.current.clips.is_empty() {
+                s.session.selected_clip_id = .Some(s.session.history.current.clips[0].id.clone())
+            }
+            s.push_toast("Template Loaded", s.session.history.current.title.clone(), .Accent)
         }
         .ZoomTimelineIn => {
             s.session.zoom_px_per_sec = std.num.clamp(s.session.zoom_px_per_sec * 1.25, 24.0, 200.0)
@@ -579,15 +877,27 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .SetImportPath(p) => s.import_path = p
         .ImportFile(p) => {
             s.modal = .None
-            s.pending_io = .Some(.ImportFile(p))
-            s.status = "Importing media..."
+            let low = std.text.ascii_lower_str(p)
+            if low.ends_with(".json") {
+                s.pending_io = .Some(.ImportCapCut(p))
+                s.status = "Importing CapCut project..."
+            } else {
+                s.pending_io = .Some(.ImportFile(p))
+                s.status = "Importing media..."
+            }
         }
         .ConfirmImportPath => {
             let p = s.import_path.trim()
             if !p.is_empty() {
                 s.modal = .None
-                s.pending_io = .Some(.ImportFile(p))
-                s.status = "Importing media..."
+                let low = std.text.ascii_lower_str(p)
+                if low.ends_with(".json") {
+                    s.pending_io = .Some(.ImportCapCut(p))
+                    s.status = "Importing CapCut project..."
+                } else {
+                    s.pending_io = .Some(.ImportFile(p))
+                    s.status = "Importing media..."
+                }
             }
         }
         .SetExportPath(p) => {

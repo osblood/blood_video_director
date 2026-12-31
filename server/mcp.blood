@@ -1,0 +1,41 @@
+/// Built-in stdio MCP (Model Context Protocol) JSON-RPC 2.0 server (`hvideo --mcp`), matching `concat --mcp`.
+namespace video_server
+
+priv fn write_mcp_line(json_line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$json_line\n").view_of()) catch { e => std.sys.Stdio.eprintln("mcp write: ${e.kind}") }
+}
+
+/// Run newline-delimited JSON-RPC 2.0 MCP server on stdin/stdout (`initialize`, `ping`, `tools/list`, `tools/call`).
+pub fn run_mcp_stdio() -> u8 needs { std.sys.Stdio } {
+    let sess = video_engine.Session.demo()
+    let raw = std.sys.Stdio.read_all_bytes(4194304) catch { std.sys.IoError { .. } => return 0 }
+    let text = raw.to_str() catch { std.Malformed { .. } => return 0 }
+    for line0 in text.replace("\r\n", "\n").split("\n") {
+        let line = line0.trim()
+        if line.is_empty() { continue }
+        if line.contains("\"initialize\"") {
+            write_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"serverInfo\":{\"name\":\"blood_video_director\",\"version\":\"0.2.0\"},\"capabilities\":{\"tools\":{}}}}")
+        } else if line.contains("\"ping\"") {
+            write_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}")
+        } else if line.contains("\"tools/list\"") {
+            write_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"timeline_read\",\"description\":\"Read current timeline tracks, clips, and duration\"},{\"name\":\"effects_list\",\"description\":\"List all 169 Concat effects, filters, transitions, and audio FX\"},{\"name\":\"clip_split\",\"description\":\"Split clip at playhead\"},{\"name\":\"transcript_cut_fillers\",\"description\":\"Cut filler words from transcript\"},{\"name\":\"cut_to_beat\",\"description\":\"Align video cuts to 120 BPM beats\"},{\"name\":\"auto_shorts\",\"description\":\"Reframe timeline to 9:16 vertical short with Karaoke captions\"},{\"name\":\"captions_export_srt\",\"description\":\"Export captions as SRT\"}]}}")
+        } else if line.contains("\"tools/call\"") {
+            let reply_text = if line.contains("effects_list") {
+                "Loaded ${video_effects.builtin_catalogue().len()} Concat effects/filters/transitions/audio FX"
+            } else if line.contains("transcript_cut_fillers") {
+                sess.apply(.RemoveFillerWords) catch { e => e.message }
+            } else if line.contains("cut_to_beat") {
+                sess.apply(.CutToBeat { bpm: 120.0 }) catch { e => e.message }
+            } else if line.contains("auto_shorts") {
+                sess.apply(.GenerateAutoShorts) catch { e => e.message }
+            } else if line.contains("captions_export_srt") {
+                sess.history.current.export_srt()
+            } else {
+                "${sess.history.current.title}: ${sess.history.current.clips.len()} clips, ${sess.history.current.duration_ms()} ms"
+            }
+            let esc = std.json.encode(reply_text)
+            write_mcp_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":$esc}]}}")
+        }
+    }
+    0
+}

@@ -1,0 +1,72 @@
+/// Built-in Concat-style project templates (`youtube_16x9`, `shorts_9x16`, `podcast_clip`, `beat_montage`, `product_demo`).
+namespace video_doc
+
+@derive(std.Json)
+pub struct TemplateInfo {
+    pub id: str = ""
+    pub name: str = ""
+    pub aspect: str = "16:9"
+    pub description: str = ""
+}
+
+pub fn builtin_templates() -> Vec<TemplateInfo> {
+    [
+        TemplateInfo { id: "product_demo", name: "Launch Reel — 4K Cut", aspect: "16:9", description: "Multi-clip showcase with opening title, transitions, music, and Karaoke captions." },
+        TemplateInfo { id: "shorts_9x16", name: "Viral Short / TikTok 9:16", aspect: "9:16", description: "Fast-paced vertical 1080x1920 cut with Pop captions, bold hook title, and Subscribe sticker." },
+        TemplateInfo { id: "podcast_clip", name: "Podcast Highlight Clip", aspect: "1:1", description: "1:1 square clip with Voice Enhance audio FX, transcript words, and Highlight captions." },
+        TemplateInfo { id: "beat_montage", name: "120 BPM Beat Montage", aspect: "16:9", description: "4-clip rhythmic montage snapped to 120 BPM bars with Glitch & Whip transitions." },
+        TemplateInfo { id: "youtube_16x9", name: "YouTube Tutorial 16:9", aspect: "16:9", description: "Clean 1080p tutorial timeline with intro card, chapter markers, and lower-third callout." },
+    ]
+}
+
+pub fn project_from_template(id: str) -> Project {
+    match id {
+        "shorts_9x16" => {
+            let p = Project.demo_project()
+            p.title = "Viral Short — 9:16 Cut"
+            p.video.width = 1080
+            p.video.height = 1920
+            p.clips.push(Clip {
+                id: "c_stk1", track_id: "t_title", name: "Subscribe Pill", kind: .Sticker,
+                start_ms: 8500, duration_ms: 5000, source_duration_ms: 5000,
+                sticker: .Some(.Subscribe), accent_hue: 350,
+            })
+            for i in 0..p.clips.len() {
+                if p.clips[i].kind == .Caption { p.clips[i].caption_style = .Pop }
+                if p.clips[i].kind == .Title { p.clips[i].text_style_id = "viral_pop" }
+            }
+            p
+        }
+        "podcast_clip" => {
+            let p = Project.demo_project()
+            p.title = "Podcast Highlight — 1:1"
+            p.video.width = 1080
+            p.video.height = 1080
+            for i in 0..p.clips.len() {
+                if p.clips[i].kind == .Title {
+                    p.clips[i].text = "EP. 42 — LOCAL AI VIDEO"
+                    p.clips[i].text_style_id = "podcast_pill"
+                }
+                if p.clips[i].kind == .Caption { p.clips[i].caption_style = .Highlight }
+            }
+            p
+        }
+        "beat_montage" => {
+            let p = Project.demo_project()
+            p.title = "120 BPM Beat Montage"
+            let _ = apply_command(mut p, .CutToBeat { bpm: 120.0 }) catch { _ => "" }
+            p
+        }
+        "youtube_16x9" => {
+            let p = Project.demo_project()
+            p.title = "YouTube Tutorial — 1080p"
+            p.clips.push(Clip {
+                id: "c_stk_arrow", track_id: "t_title", name: "Arrow Pointer", kind: .Sticker,
+                start_ms: 4200, duration_ms: 3500, source_duration_ms: 3500,
+                sticker: .Some(.Arrow), accent_hue: 45,
+            })
+            p
+        }
+        _ => Project.demo_project()
+    }
+}

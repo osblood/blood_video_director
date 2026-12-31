@@ -1,11 +1,20 @@
 /// Unit tests for `video_effects`.
 namespace video_effects
 
-test "catalogue has all five kinds and builds ffmpeg chains" {
-    assert builtin_catalogue().len() >= 20
-    assert catalogue_by_kind(.Filter).len() >= 5
-    assert catalogue_by_kind(.Transition).len() >= 4
-    assert catalogue_by_kind(.AudioEffect).len() >= 4
+test "catalogue has all 158+ concat effects and builds ffmpeg chains" {
+    assert builtin_catalogue().len() >= 158
+    assert catalogue_by_kind(.Filter).len() >= 55
+    assert catalogue_by_kind(.Effect).len() >= 45
+    assert catalogue_by_kind(.Transition).len() >= 25
+    assert catalogue_by_kind(.AudioEffect).len() >= 25
+    assert !search_catalogue("glitch", .None).is_empty()
+
+    let lut = builtin_lut("kodak2383")
+    assert lut.is_some()
+    if lut is .Some(cube) {
+        let (r, g, b) = cube.sample(0.5, 0.5, 0.5)
+        assert r >= 0.0 && g >= 0.0 && b >= 0.0
+    }
 
     let vfx: Vec<AppliedEffect> = [AppliedEffect { id: "concat.mono", enabled: true, intensity: 1.0 }]
     let vf = build_ffmpeg_vf(

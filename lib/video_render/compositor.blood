@@ -1,4 +1,5 @@
-/// Pure Blood RGBA frame buffer, procedural preview rasterizer, color grader, transition compositor, and PPM encoder.
+/// Pure Blood RGBA frame compositor: multi-track blending, Transform2D, Keyframes, Masks, ChromaKey,
+/// 3D `.cube` LUTs, ColorGrade, Transitions, Styled Bitmap Titles, Animated Captions, Stickers, and Safe-Area Guides.
 namespace video_render
 
 pub struct FrameRGBA {
@@ -20,11 +21,9 @@ pub fn FrameRGBA.filled(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> 
 }
 
 priv fn clamp_u8(v: f64) -> u8 {
-    let c = std.num.clamp(v, 0.0, 255.0)
-    c.to_u8()
+    std.num.clamp(v, 0.0, 255.0).to_u8()
 }
 
-/// Convert HSV (`h` in 0..360, `s`/`v` in 0..1) to RGB in 0..255.
 priv fn hsv_to_rgb(h0: f64, s: f64, v: f64) -> (f64, f64, f64) {
     let h = h0 - (h0 / 360.0).floor() * 360.0
     let c = v * s
@@ -40,42 +39,52 @@ priv fn hsv_to_rgb(h0: f64, s: f64, v: f64) -> (f64, f64, f64) {
     ((r1 + m) * 255.0, (g1 + m) * 255.0, (b1 + m) * 255.0)
 }
 
-priv fn apply_grade_pixel(r0: f64, g0: f64, b0: f64, grade: video_core.ColorGrade, mono: bool, vintage: bool, vig_dist: f64) -> (f64, f64, f64) {
+priv fn apply_grade_pixel(
+    r0: f64,
+    g0: f64,
+    b0: f64,
+    grade: video_core.ColorGrade,
+    mono: bool,
+    vintage: bool,
+    vig_dist: f64,
+    lut: Option<video_effects.CubeLut>,
+) -> (f64, f64, f64) {
     let r = r0 / 255.0
     let g = g0 / 255.0
     let b = b0 / 255.0
 
-    // Exposure
     let exp_mult = 1.0 + grade.exposure * 0.5
     r = r * exp_mult
     g = g * exp_mult
     b = b * exp_mult
 
-    // Temperature & Tint
     r = r + grade.temperature * 0.14
     b = b - grade.temperature * 0.14
     g = g - grade.tint * 0.08
 
-    // Contrast around mid-grey 0.5
     r = (r - 0.5) * grade.contrast + 0.5
     g = (g - 0.5) * grade.contrast + 0.5
     b = (b - 0.5) * grade.contrast + 0.5
 
-    // Saturation / Monochrome
     let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
     let sat = if mono { 0.0 } else { grade.saturation }
     r = lum + (r - lum) * sat
     g = lum + (g - lum) * sat
     b = lum + (b - lum) * sat
 
-    // Vintage look lift
     if vintage {
         r = r * 0.92 + 0.06
         g = g * 0.88 + 0.04
         b = b * 0.78 + 0.02
     }
 
-    // Vignette
+    if lut is .Some(cube) {
+        let (lr, lg, lb) = cube.sample(r, g, b)
+        r = lr
+        g = lg
+        b = lb
+    }
+
     if grade.vignette > 0.01 {
         let falloff = 1.0 - grade.vignette * vig_dist * 0.85
         let m = std.num.clamp(falloff, 0.15, 1.0)
@@ -102,112 +111,164 @@ priv fn blend_channel(dst: f64, src: f64, mode: video_core.BlendMode) -> f64 {
     out * 255.0
 }
 
-priv fn has_effect_enabled(clip: video_doc.Clip, id: str) -> bool {
+priv fn has_effect_enabled(clip: video_doc.Clip, id_substr: str) -> bool {
     for e in clip.effects {
-        if e.id == id && e.enabled { return true }
+        if e.enabled && e.id.contains(id_substr) { return true }
     }
     false
 }
 
-/// Composite a preview frame of `proj` at `time_ms` into a `width x height` RGBA buffer.
-pub fn render_frame(proj: video_doc.Project, time_ms: i64, width: u32, height: u32) -> FrameRGBA {
+/// Evaluate spatial clip mask alpha in `0.0..=1.0` at normalized `(nx, ny)`.
+priv fn eval_mask(mask: video_core.ClipMask, nx: f64, ny: f64) -> f64 {
+    let raw = match mask.shape {
+        .None => return 1.0
+        .Rectangle => {
+            let hw = std.num.max(0.02, mask.width * 0.5)
+            let hh = std.num.max(0.02, mask.height * 0.5)
+            let dx = (nx - mask.center_x).abs() - hw
+            let dy = (ny - mask.center_y).abs() - hh
+            let d = std.num.max(dx, dy)
+            let f = std.num.max(0.005, mask.feather)
+            1.0 - std.num.clamp(d / f, 0.0, 1.0)
+        }
+        .Circle => {
+            let rx = std.num.max(0.02, mask.width * 0.5)
+            let ry = std.num.max(0.02, mask.height * 0.5)
+            let ex = (nx - mask.center_x) / rx
+            let ey = (ny - mask.center_y) / ry
+            let d = (ex * ex + ey * ey).sqrt() - 1.0
+            let f = std.num.max(0.01, mask.feather * 2.0)
+            1.0 - std.num.clamp(d / f, 0.0, 1.0)
+        }
+        .Linear => {
+            let f = std.num.max(0.01, mask.feather)
+            std.num.clamp((nx - (mask.center_x - f)) / (2.0 * f), 0.0, 1.0)
+        }
+    }
+    if mask.invert { 1.0 - raw } else { raw }
+}
+
+/// Composite a full preview frame of `proj` at `time_ms` with optional safe-area & transform box guides.
+pub fn render_frame_with_guides(proj: video_doc.Project, time_ms: i64, width: u32, height: u32, show_guides: bool) -> FrameRGBA {
     let w = std.num.clamp(width, 16u32, 1920u32)
     let h = std.num.clamp(height, 16u32, 1080u32)
     let frame = FrameRGBA.filled(w, h, 14u8, 17u8, 24u8, 255u8)
     let wf = w.to_f64()
     let hf = h.to_f64()
 
-    // Collect active video/image clips (back-to-front by track order)
     let active_video: Vec<video_doc.Clip> = []
-    let active_title: Option<video_doc.Clip> = .None
-    let active_caption: Option<video_doc.Clip> = .None
+    let active_titles: Vec<video_doc.Clip> = []
+    let active_captions: Vec<video_doc.Clip> = []
+    let active_stickers: Vec<video_doc.Clip> = []
 
     for c in proj.clips {
         if time_ms < c.start_ms || time_ms >= c.end_ms() { continue }
         if proj.find_track_idx(c.track_id) is .Some(ti) {
             if proj.tracks[ti].hidden { continue }
         }
-        if c.kind == .Video || c.kind == .Image || c.kind == .ColorCard {
-            active_video.push(c.clone())
-        } else if c.kind == .Title {
-            active_title = .Some(c.clone())
-        } else if c.kind == .Caption {
-            active_caption = .Some(c.clone())
+        match c.kind {
+            .Video | .Image | .ColorCard => active_video.push(c.clone())
+            .Title => active_titles.push(c.clone())
+            .Caption => active_captions.push(c.clone())
+            .Sticker => active_stickers.push(c.clone())
+            .Audio => ()
         }
     }
 
-    // Render each active video clip onto the frame
     for c in active_video {
         let local_ms = (time_ms - c.start_ms).to_f64()
         let dur_ms = if c.duration_ms > 0 { c.duration_ms.to_f64() } else { 1000.0 }
         let u_time = std.num.clamp(local_ms / dur_ms, 0.0, 1.0)
-        let eff_u = if c.frozen { 0.0 } else { u_time * c.speed }
+        let eff_u = if c.frozen { 0.0 } else if c.reversed { (1.0 - u_time) * c.speed } else { u_time * c.speed }
 
-        let mono = has_effect_enabled(c, "concat.mono")
-        let vintage = has_effect_enabled(c, "concat.vintage")
-        let glitch = has_effect_enabled(c, "concat.glitch")
-        let has_vig = has_effect_enabled(c, "concat.vignette")
+        let kf_opacity = video_core.sample_keyframes(c.opacity_keys.view_of(), u_time, c.opacity)
+        let kf_scale = video_core.sample_keyframes(c.scale_keys.view_of(), u_time, c.transform.scale_x)
+        let kf_x = video_core.sample_keyframes(c.x_keys.view_of(), u_time, c.transform.x)
+        let kf_y = video_core.sample_keyframes(c.y_keys.view_of(), u_time, c.transform.y)
+        let safe_scale = std.num.clamp(kf_scale, 0.15, 4.0)
+
+        let mono = has_effect_enabled(c, "mono") || has_effect_enabled(c, "noir")
+        let vintage = has_effect_enabled(c, "vintage") || has_effect_enabled(c, "retro")
+        let glitch = has_effect_enabled(c, "glitch") || has_effect_enabled(c, "rgb")
+        let has_vig = has_effect_enabled(c, "vignette")
         let grade = c.grade
         if has_vig && grade.vignette < 0.4 { grade.vignette = 0.5 }
+        let lut = video_effects.builtin_lut(c.lut_name)
 
-        // Transition progress at clip head
         let trans_alpha = 1.0
         let wipe_x = 0.0
         if !c.transition_in.is_empty() && local_ms < c.transition_in_ms.to_f64() && c.transition_in_ms > 0 {
             let tp = std.num.clamp(local_ms / c.transition_in_ms.to_f64(), 0.0, 1.0)
-            if c.transition_in == "concat.trans.wipe_left" || c.transition_in == "concat.trans.slide_left" {
+            if c.transition_in.contains("wipe") || c.transition_in.contains("slide") || c.transition_in.contains("blind") {
                 wipe_x = 1.0 - tp
             } else {
                 trans_alpha = tp
             }
         }
 
-        let alpha = std.num.clamp(c.opacity * trans_alpha, 0.0, 1.0)
+        let base_alpha = std.num.clamp(kf_opacity * trans_alpha, 0.0, 1.0)
         let base_hue = c.accent_hue.to_f64()
 
         for py in 0..h {
-            let ny = py.to_f64() / hf
+            let screen_ny = py.to_f64() / hf
+            let ny = (screen_ny - 0.5 - kf_y) / safe_scale + 0.5
+            if ny < c.transform.crop_top || ny > (1.0 - c.transform.crop_bottom) { continue }
             let dy = (ny - 0.5) * 2.0
             for px in 0..w {
-                let nx = px.to_f64() / wf
-                if wipe_x > 0.0 && nx < wipe_x { continue }
+                let screen_nx = px.to_f64() / wf
+                if wipe_x > 0.0 && screen_nx < wipe_x { continue }
+                let nx = (screen_nx - 0.5 - kf_x) / safe_scale + 0.5
+                if nx < c.transform.crop_left || nx > (1.0 - c.transform.crop_right) { continue }
+
+                let mask_a = eval_mask(c.mask, screen_nx, screen_ny)
+                if mask_a <= 0.005 { continue }
+
                 let dx = (nx - 0.5) * 2.0
                 let dist = (dx * dx + dy * dy).sqrt()
 
-                // Procedural studio scene backdrop (horizon + sun/orb + cinema grid lines)
-                let sky_hue = base_hue + nx * 28.0 + eff_u * 18.0
+                let sky_hue = base_hue + nx * 28.0 + eff_u * 22.0
                 let sat = 0.48 + (1.0 - ny) * 0.25
                 let val = 0.22 + (1.0 - ny) * 0.55
                 let (sr, sg, sb) = hsv_to_rgb(sky_hue, sat, val)
 
-                // Soft moving light orb representing moving footage subject
-                let orb_x = 0.28 + eff_u * 0.44
-                let orb_y = 0.44 + (eff_u * 3.14159).sin() * 0.08
+                let orb_x = 0.22 + eff_u * 0.56
+                let orb_y = 0.44 + (eff_u * 3.14159).sin() * 0.10
                 let odx = nx - orb_x
                 let ody = (ny - orb_y) * (hf / wf)
                 let od = (odx * odx + ody * ody).sqrt()
                 if od < 0.22 {
                     let glow = (1.0 - od / 0.22) * (1.0 - od / 0.22)
-                    sr = std.num.min(255.0, sr + glow * 160.0)
-                    sg = std.num.min(255.0, sg + glow * 135.0)
-                    sb = std.num.min(255.0, sb + glow * 95.0)
+                    sr = std.num.min(255.0, sr + glow * 165.0)
+                    sg = std.num.min(255.0, sg + glow * 138.0)
+                    sb = std.num.min(255.0, sb + glow * 98.0)
                 }
 
-                // Horizon silhouette band
-                let wave = 0.68 + ((nx * 5.0 + eff_u * 2.0).sin()) * 0.04
+                let wave = 0.68 + ((nx * 5.0 + eff_u * 2.4).sin()) * 0.04
                 if ny > wave {
                     sr = sr * 0.36
                     sg = sg * 0.40
                     sb = sb * 0.48
                 }
 
-                // Glitch RGB scanline offset
                 if glitch && (py % 14u32) < 2u32 {
                     sr = std.num.min(255.0, sr + 55.0)
                     sb = std.num.max(0.0, sb - 40.0)
                 }
 
-                let (gr, gg, gb) = apply_grade_pixel(sr, sg, sb, grade, mono, vintage, dist)
+                // Chroma-key / AI cutout transparency simulation
+                let chroma_a: f64 = 1.0
+                if c.chroma_key.enabled {
+                    let dr_k = (sr - c.chroma_key.key_r.to_f64()) / 255.0
+                    let dg_k = (sg - c.chroma_key.key_g.to_f64()) / 255.0
+                    let db_k = (sb - c.chroma_key.key_b.to_f64()) / 255.0
+                    let kd = (dr_k * dr_k + dg_k * dg_k + db_k * db_k).sqrt()
+                    if kd < c.chroma_key.similarity { chroma_a = 0.0 }
+                } else if c.bg_removed && od > 0.30 {
+                    chroma_a = 0.15
+                }
+
+                let (gr, gg, gb) = apply_grade_pixel(sr, sg, sb, grade, mono, vintage, dist, lut)
+                let alpha = base_alpha * mask_a * chroma_a
 
                 let idx = (py.to_u64() * w.to_u64() + px.to_u64()) * 4
                 let dr = frame.pixels[idx].to_f64()
@@ -224,49 +285,51 @@ pub fn render_frame(proj: video_doc.Project, time_ms: i64, width: u32, height: u
         }
     }
 
-    // Draw subtle Title banner plate if a title clip is active
-    if active_title is .Some(_) {
-        let y0 = (h.to_f64() * 0.14).to_u32()
-        let y1 = (h.to_f64() * 0.28).to_u32()
-        let x0 = (w.to_f64() * 0.18).to_u32()
-        let x1 = (w.to_f64() * 0.82).to_u32()
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let idx = (py.to_u64() * w.to_u64() + px.to_u64()) * 4
-                let border = py == y0 || py + 1 == y1 || px == x0 || px + 1 == x1
-                if border {
-                    frame.pixels[idx] = 245u8
-                    frame.pixels[idx + 1] = 195u8
-                    frame.pixels[idx + 2] = 75u8
-                } else {
-                    frame.pixels[idx] = (frame.pixels[idx].to_f64() * 0.35 + 18.0).to_u8()
-                    frame.pixels[idx + 1] = (frame.pixels[idx + 1].to_f64() * 0.35 + 20.0).to_u8()
-                    frame.pixels[idx + 2] = (frame.pixels[idx + 2].to_f64() * 0.35 + 28.0).to_u8()
-                }
-            }
+    // Styled Title overlays with real bitmap text
+    for tc in active_titles {
+        let st = video_effects.find_text_style(tc.text_style_id)
+        let cx = ((0.5 + tc.transform.x) * wf).to_i64()
+        let cy = ((0.20 + tc.transform.y) * hf).to_i64()
+        let sc = if w >= 400 { st.scale.to_i64() } else { 1i64 }
+        let bw = std.num.min(w.to_i64() - 24, tc.text.len().to_i64() * 6 * sc + 32)
+        let bh = 7 * sc + 18
+        fill_rect(mut frame, cx - bw / 2, cy - bh / 2, bw, bh, st.bg_r, st.bg_g, st.bg_b, st.bg_alpha)
+        stroke_rect(mut frame, cx - bw / 2, cy - bh / 2, bw, bh, st.border_r, st.border_g, st.border_b, 0.95)
+        draw_text_centered(mut frame, tc.text, cx, cy - (7 * sc) / 2, sc, st.fg_r, st.fg_g, st.fg_b)
+    }
+
+    // Vector Stickers
+    for sk in active_stickers {
+        if sk.sticker is .Some(kind) {
+            draw_sticker_overlay(mut frame, kind, sk.transform.x, sk.transform.y)
         }
     }
 
-    // Draw Caption lower-third pill if a caption clip is active
-    if active_caption is .Some(_) {
-        let y0 = (h.to_f64() * 0.78).to_u32()
-        let y1 = (h.to_f64() * 0.90).to_u32()
-        let x0 = (w.to_f64() * 0.14).to_u32()
-        let x1 = (w.to_f64() * 0.86).to_u32()
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let idx = (py.to_u64() * w.to_u64() + px.to_u64()) * 4
-                frame.pixels[idx] = (frame.pixels[idx].to_f64() * 0.25 + 10.0).to_u8()
-                frame.pixels[idx + 1] = (frame.pixels[idx + 1].to_f64() * 0.25 + 12.0).to_u8()
-                frame.pixels[idx + 2] = (frame.pixels[idx + 2].to_f64() * 0.25 + 18.0).to_u8()
-            }
-        }
+    // Animated word-by-word Captions
+    for cap in active_captions {
+        let dur = if cap.duration_ms > 0 { cap.duration_ms.to_f64() } else { 1000.0 }
+        let prog = (time_ms - cap.start_ms).to_f64() / dur
+        draw_caption_overlay(mut frame, cap.text, cap.caption_style, prog)
+    }
+
+    // Safe-area & rule-of-thirds axis guides (`S` shortcut)
+    if show_guides {
+        let wi = w.to_i64()
+        let hi = h.to_i64()
+        stroke_rect(mut frame, wi / 10, hi / 10, (wi * 8) / 10, (hi * 8) / 10, 255u8, 255u8, 255u8, 0.35)
+        for x in 0..wi { blend_pixel(mut frame, x, hi / 2, 255u8, 90u8, 120u8, 0.35) }
+        for y in 0..hi { blend_pixel(mut frame, wi / 2, y, 255u8, 90u8, 120u8, 0.35) }
     }
 
     frame
 }
 
-/// Encode a `FrameRGBA` as a binary PPM (`P6`) image for zero-dependency lossless frame inspection.
+/// Composite a preview frame of `proj` at `time_ms`.
+pub fn render_frame(proj: video_doc.Project, time_ms: i64, width: u32, height: u32) -> FrameRGBA {
+    render_frame_with_guides(proj, time_ms, width, height, false)
+}
+
+/// Encode a `FrameRGBA` as a binary PPM (`P6`) image.
 pub fn encode_ppm(frame: FrameRGBA) -> Vec<u8> {
     let header = "P6\n${frame.width} ${frame.height}\n255\n"
     let out: Vec<u8> = std.bytes.of_str(header)

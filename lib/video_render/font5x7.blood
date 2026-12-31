@@ -1,0 +1,222 @@
+/// Compact crisp 5x7 ASCII bitmap font + shape/sticker rasterizer for burning titles, animated captions, and stickers directly onto video frames.
+namespace video_render
+
+priv fn glyph_rows(ch: u8) -> [u8; 7] {
+    let c = if ch >= 97u8 && ch <= 122u8 { ch - 32u8 } else { ch }
+    match c {
+        65u8 => [14u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] // A
+        66u8 => [30u8, 17u8, 17u8, 30u8, 17u8, 17u8, 30u8] // B
+        67u8 => [14u8, 17u8, 16u8, 16u8, 16u8, 17u8, 14u8] // C
+        68u8 => [28u8, 18u8, 17u8, 17u8, 17u8, 18u8, 28u8] // D
+        69u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 31u8] // E
+        70u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 16u8] // F
+        71u8 => [14u8, 17u8, 16u8, 23u8, 17u8, 17u8, 15u8] // G
+        72u8 => [17u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] // H
+        73u8 => [14u8, 4u8, 4u8, 4u8, 4u8, 4u8, 14u8]      // I
+        74u8 => [7u8, 2u8, 2u8, 2u8, 18u8, 18u8, 12u8]     // J
+        75u8 => [17u8, 18u8, 20u8, 24u8, 20u8, 18u8, 17u8] // K
+        76u8 => [16u8, 16u8, 16u8, 16u8, 16u8, 16u8, 31u8] // L
+        77u8 => [17u8, 27u8, 21u8, 21u8, 17u8, 17u8, 17u8] // M
+        78u8 => [17u8, 25u8, 21u8, 19u8, 17u8, 17u8, 17u8] // N
+        79u8 => [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] // O
+        80u8 => [30u8, 17u8, 17u8, 30u8, 16u8, 16u8, 16u8] // P
+        81u8 => [14u8, 17u8, 17u8, 17u8, 21u8, 18u8, 13u8] // Q
+        82u8 => [30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8] // R
+        83u8 => [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8]   // S
+        84u8 => [31u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8]       // T
+        85u8 => [17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] // U
+        86u8 => [17u8, 17u8, 17u8, 17u8, 17u8, 10u8, 4u8]  // V
+        87u8 => [17u8, 17u8, 17u8, 21u8, 21u8, 27u8, 17u8] // W
+        88u8 => [17u8, 17u8, 10u8, 4u8, 10u8, 17u8, 17u8]  // X
+        89u8 => [17u8, 17u8, 10u8, 4u8, 4u8, 4u8, 4u8]     // Y
+        90u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 16u8, 31u8]     // Z
+        48u8 => [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8] // 0
+        49u8 => [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8]      // 1
+        50u8 => [14u8, 17u8, 1u8, 6u8, 8u8, 16u8, 31u8]    // 2
+        51u8 => [30u8, 1u8, 1u8, 14u8, 1u8, 1u8, 30u8]     // 3
+        52u8 => [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8]     // 4
+        53u8 => [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8]   // 5
+        54u8 => [14u8, 16u8, 30u8, 17u8, 17u8, 17u8, 14u8] // 6
+        55u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8]       // 7
+        56u8 => [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8] // 8
+        57u8 => [14u8, 17u8, 17u8, 15u8, 1u8, 1u8, 14u8]   // 9
+        45u8 => [0u8, 0u8, 0u8, 31u8, 0u8, 0u8, 0u8]       // -
+        46u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 12u8, 12u8]      // .
+        44u8 => [0u8, 0u8, 0u8, 0u8, 4u8, 4u8, 8u8]        // ,
+        33u8 => [4u8, 4u8, 4u8, 4u8, 4u8, 0u8, 4u8]        // !
+        63u8 => [14u8, 17u8, 1u8, 6u8, 4u8, 0u8, 4u8]      // ?
+        58u8 => [0u8, 4u8, 4u8, 0u8, 4u8, 4u8, 0u8]        // :
+        38u8 => [12u8, 18u8, 20u8, 8u8, 21u8, 18u8, 13u8]  // &
+        47u8 => [1u8, 2u8, 2u8, 4u8, 8u8, 8u8, 16u8]       // /
+        _ => [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    }
+}
+
+pub fn blend_pixel(mut frame: FrameRGBA, x: i64, y: i64, r: u8, g: u8, b: u8, alpha: f64) {
+    if x < 0 || y < 0 || x >= frame.width.to_i64() || y >= frame.height.to_i64() { return }
+    let idx = (y.to_u64() * frame.width.to_u64() + x.to_u64()) * 4
+    let a = std.num.clamp(alpha, 0.0, 1.0)
+    let dr = frame.pixels[idx].to_f64()
+    let dg = frame.pixels[idx + 1].to_f64()
+    let db = frame.pixels[idx + 2].to_f64()
+    frame.pixels[idx] = std.num.clamp(dr * (1.0 - a) + r.to_f64() * a, 0.0, 255.0).to_u8()
+    frame.pixels[idx + 1] = std.num.clamp(dg * (1.0 - a) + g.to_f64() * a, 0.0, 255.0).to_u8()
+    frame.pixels[idx + 2] = std.num.clamp(db * (1.0 - a) + b.to_f64() * a, 0.0, 255.0).to_u8()
+}
+
+pub fn fill_rect(mut frame: FrameRGBA, x0: i64, y0: i64, w: i64, h: i64, r: u8, g: u8, b: u8, alpha: f64) {
+    let x1 = x0 + w
+    let y1 = y0 + h
+    for y in y0..y1 {
+        for x in x0..x1 {
+            blend_pixel(mut frame, x, y, r, g, b, alpha)
+        }
+    }
+}
+
+pub fn stroke_rect(mut frame: FrameRGBA, x0: i64, y0: i64, w: i64, h: i64, r: u8, g: u8, b: u8, alpha: f64) {
+    let x1 = x0 + w - 1
+    let y1 = y0 + h - 1
+    for x in x0..=x1 {
+        blend_pixel(mut frame, x, y0, r, g, b, alpha)
+        blend_pixel(mut frame, x, y1, r, g, b, alpha)
+    }
+    for y in y0..=y1 {
+        blend_pixel(mut frame, x0, y, r, g, b, alpha)
+        blend_pixel(mut frame, x1, y, r, g, b, alpha)
+    }
+}
+
+/// Draw crisp bitmap text centered horizontally around `cx`, top at `y0`, with drop shadow.
+pub fn draw_text_centered(mut frame: FrameRGBA, text: str, cx: i64, y0: i64, scale: i64, r: u8, g: u8, b: u8) {
+    let bytes = std.bytes.of_str(text)
+    if bytes.is_empty() { return }
+    let s = if scale < 1 { 1i64 } else { scale }
+    let adv = 6 * s
+    let total_w = bytes.len().to_i64() * adv - s
+    let start_x = cx - total_w / 2
+    for i in 0..bytes.len() {
+        let rows = glyph_rows(bytes[i])
+        let gx = start_x + i.to_i64() * adv
+        for ry in 0..7i64 {
+            let bits = rows[ry.to_u64()]
+            for rx in 0..5i64 {
+                let mask = 16u8 >> rx.to_u8()
+                if (bits & mask) != 0u8 {
+                    // Drop shadow
+                    fill_rect(mut frame, gx + rx * s + 1, y0 + ry * s + 1, s, s, 0u8, 0u8, 0u8, 0.7)
+                    // Foreground glyph
+                    fill_rect(mut frame, gx + rx * s, y0 + ry * s, s, s, r, g, b, 1.0)
+                }
+            }
+        }
+    }
+}
+
+/// Draw animated word-by-word captions (highlighting the currently spoken word for Karaoke/Highlight/Pop).
+pub fn draw_caption_overlay(mut frame: FrameRGBA, text: str, style: video_effects.CaptionStyle, progress: f64) {
+    let words = text.split(" ")
+    if words.is_empty() { return }
+    let w = frame.width.to_i64()
+    let h = frame.height.to_i64()
+    let total_chars = text.len().to_i64()
+    let scale = if w >= 400 && total_chars * 12 <= w - 28 { 2i64 } else { 1i64 }
+    let adv = 6 * scale
+    let text_w = std.num.min(w - 28, total_chars * adv)
+    let box_w = text_w + 26
+    let box_h = 7 * scale + 16
+    let bx = (w - box_w) / 2
+    let by = (h * 78) / 100
+
+    match style {
+        .CinemaSubtitle => fill_rect(mut frame, 0, by - 4, w, box_h + 8, 6u8, 8u8, 12u8, 0.78)
+        .NeonBox => {
+            fill_rect(mut frame, bx, by, box_w, box_h, 18u8, 8u8, 38u8, 0.85)
+            stroke_rect(mut frame, bx, by, box_w, box_h, 72u8, 245u8, 255u8, 0.95)
+        }
+        _ => fill_rect(mut frame, bx, by, box_w, box_h, 12u8, 14u8, 22u8, 0.82)
+    }
+
+    let active_word = std.num.min(words.len() - 1, (std.num.clamp(progress, 0.0, 0.999) * words.len().to_f64()).floor().to_u64())
+    let cur_x = (w - total_chars * adv) / 2
+    let ty = by + 8
+    for wi in 0..words.len() {
+        let word = words[wi]
+        let is_active = wi == active_word
+        let (r, g, b) = if is_active && (style == .Karaoke || style == .Pop) {
+            (255u8, 224u8, 64u8)
+        } else if is_active && style == .Highlight {
+            let ww = word.len().to_i64() * adv + 6
+            fill_rect(mut frame, cur_x - 3, ty - 3, ww, 7 * scale + 6, 225u8, 38u8, 88u8, 0.95)
+            (255u8, 255u8, 255u8)
+        } else if style == .NeonBox {
+            (72u8, 245u8, 255u8)
+        } else {
+            (248u8, 250u8, 255u8)
+        }
+        let bytes = std.bytes.of_str(word)
+        for bi in 0..bytes.len() {
+            let rows = glyph_rows(bytes[bi])
+            let gx = cur_x + bi.to_i64() * adv
+            for ry in 0..7i64 {
+                let bits = rows[ry.to_u64()]
+                for rx in 0..5i64 {
+                    if (bits & (16u8 >> rx.to_u8())) != 0u8 {
+                        fill_rect(mut frame, gx + rx * scale + 1, ty + ry * scale + 1, scale, scale, 0u8, 0u8, 0u8, 0.7)
+                        fill_rect(mut frame, gx + rx * scale, ty + ry * scale, scale, scale, r, g, b, 1.0)
+                    }
+                }
+            }
+        }
+        cur_x += (word.len().to_i64() + 1) * adv
+    }
+}
+
+/// Draw a vector sticker overlay (`Arrow`, `Star`, `Heart`, `Badge`, `Callout`, `Frame`, `Sparkle`, `Subscribe`).
+pub fn draw_sticker_overlay(mut frame: FrameRGBA, sticker: video_core.StickerKind, tx: f64, ty: f64) {
+    let w = frame.width.to_i64()
+    let h = frame.height.to_i64()
+    let cx = ((0.5 + tx) * w.to_f64()).to_i64()
+    let cy = ((0.5 + ty) * h.to_f64()).to_i64()
+    match sticker {
+        .Subscribe => {
+            let bw = 136i64
+            let bh = 30i64
+            fill_rect(mut frame, cx - bw / 2, cy - bh / 2, bw, bh, 225u8, 28u8, 56u8, 0.96)
+            stroke_rect(mut frame, cx - bw / 2, cy - bh / 2, bw, bh, 255u8, 220u8, 225u8, 0.9)
+            draw_text_centered(mut frame, "SUBSCRIBE", cx, cy - 7, 2, 255u8, 255u8, 255u8)
+        }
+        .Badge => {
+            fill_rect(mut frame, 18, 16, 72, 24, 225u8, 30u8, 52u8, 0.95)
+            draw_text_centered(mut frame, "LIVE", 54, 21, 2, 255u8, 255u8, 255u8)
+        }
+        .Frame => {
+            stroke_rect(mut frame, 14, 14, w - 28, h - 28, 245u8, 195u8, 75u8, 0.9)
+            stroke_rect(mut frame, 16, 16, w - 32, h - 32, 245u8, 195u8, 75u8, 0.6)
+        }
+        .Arrow => {
+            fill_rect(mut frame, cx - 36, cy - 4, 52, 8, 255u8, 210u8, 45u8, 0.95)
+            for k in 0..16i64 {
+                fill_rect(mut frame, cx + 16 + k, cy - (16 - k), 2, (16 - k) * 2, 255u8, 210u8, 45u8, 0.95)
+            }
+        }
+        .Callout => {
+            fill_rect(mut frame, cx - 72, cy - 22, 144, 36, 28u8, 118u8, 245u8, 0.92)
+            stroke_rect(mut frame, cx - 72, cy - 22, 144, 36, 255u8, 255u8, 255u8, 0.9)
+            draw_text_centered(mut frame, "LOOK HERE!", cx, cy - 10, 2, 255u8, 255u8, 255u8)
+        }
+        _ => {
+            // Star / Heart / Sparkle glowing badge
+            let rad = 18i64
+            for dy in (0 - rad)..=rad {
+                for dx in (0 - rad)..=rad {
+                    let d2 = dx * dx + dy * dy
+                    if d2 <= rad * rad {
+                        let (r, g, b) = if sticker == .Heart { (245u8, 56u8, 112u8) } else { (255u8, 214u8, 62u8) }
+                        blend_pixel(mut frame, cx + dx, cy + dy, r, g, b, 0.92)
+                    }
+                }
+            }
+        }
+    }
+}

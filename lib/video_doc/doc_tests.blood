@@ -35,3 +35,16 @@ test "transcript filler removal and srt export" {
     assert srt.contains("Cut your video by editing its transcript.")
     assert srt.contains("00:00:00,400 --> 00:00:04,600")
 }
+
+test "capcut json import, templates, beat cut, and auto shorts" {
+    let capcut = "{\"name\":\"Reel\",\"fps\":30,\"canvas_config\":{\"width\":1080,\"height\":1920},\"materials\":{\"videos\":[{\"id\":\"v1\",\"path\":\"clip.mp4\",\"material_name\":\"clip.mp4\",\"duration\":4000000,\"width\":1080,\"height\":1920}],\"audios\":[],\"texts\":[{\"id\":\"tx1\",\"content\":\"HELLO\"}]},\"tracks\":[{\"id\":\"tr1\",\"type\":\"video\",\"segments\":[{\"id\":\"s1\",\"material_id\":\"v1\",\"speed\":1.0,\"volume\":1.0,\"target_timerange\":{\"start\":0,\"duration\":3000000},\"source_timerange\":{\"start\":0,\"duration\":3000000}}]},{\"id\":\"tr2\",\"type\":\"text\",\"segments\":[{\"id\":\"s2\",\"material_id\":\"tx1\",\"speed\":1.0,\"volume\":1.0,\"target_timerange\":{\"start\":500000,\"duration\":2000000},\"source_timerange\":{\"start\":0,\"duration\":2000000}}]}]}"
+    let imported = import_capcut_json(capcut) catch { _ => Project.demo_project() }
+    assert imported.title == "Reel"
+    assert imported.video.width == 1080 && imported.video.height == 1920
+    assert imported.clips.len() == 2
+
+    let h = History.new(project_from_template("shorts_9x16"))
+    assert h.current.video.width == 1080
+    let _ = h.commit(.CutToBeat { bpm: 120.0 }) catch { _ => "" }
+    assert !h.current.markers.is_empty()
+}

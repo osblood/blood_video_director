@@ -1,0 +1,192 @@
+/// CapCut (`draft_content.json`) project importer (ported from `concat-import`).
+namespace video_doc
+
+@derive(std.Json)
+priv struct CapCutTimeRange {
+    pub start: i64 = 0
+    pub duration: i64 = 0
+}
+
+@derive(std.Json)
+priv struct CapCutSegment {
+    pub id: str = ""
+    pub material_id: str = ""
+    pub speed: f64 = 1.0
+    pub volume: f64 = 1.0
+    pub target_timerange: CapCutTimeRange = CapCutTimeRange {}
+    pub source_timerange: CapCutTimeRange = CapCutTimeRange {}
+}
+
+@derive(std.Json)
+priv struct CapCutTrack {
+    pub id: str = ""
+    pub r#type: str = "video"
+    pub segments: Vec<CapCutSegment> = []
+}
+
+@derive(std.Json)
+priv struct CapCutVideoMat {
+    pub id: str = ""
+    pub path: str = ""
+    pub material_name: str = ""
+    pub duration: i64 = 5000000
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+}
+
+@derive(std.Json)
+priv struct CapCutAudioMat {
+    pub id: str = ""
+    pub path: str = ""
+    pub name: str = ""
+    pub duration: i64 = 5000000
+}
+
+@derive(std.Json)
+priv struct CapCutTextMat {
+    pub id: str = ""
+    pub content: str = ""
+}
+
+@derive(std.Json)
+priv struct CapCutMaterials {
+    pub videos: Vec<CapCutVideoMat> = []
+    pub audios: Vec<CapCutAudioMat> = []
+    pub texts: Vec<CapCutTextMat> = []
+}
+
+@derive(std.Json)
+priv struct CapCutCanvas {
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+}
+
+@derive(std.Json)
+priv struct CapCutDraft {
+    pub name: str = "Imported CapCut Project"
+    pub fps: f64 = 30.0
+    pub canvas_config: CapCutCanvas = CapCutCanvas {}
+    pub materials: CapCutMaterials = CapCutMaterials {}
+    pub tracks: Vec<CapCutTrack> = []
+}
+
+/// Import a CapCut `draft_content.json` string into a native Blood Video Director `Project`.
+/// CapCut stores timestamps in microseconds (`us`), which are converted to exact milliseconds.
+pub fn import_capcut_json(raw: str) -> Project fails { EditError } {
+    let draft = std.json.decode<CapCutDraft>(raw) catch { _ => fail EditError { code: "parse", message: "Invalid CapCut draft_content.json" } }
+    let fps_num = std.num.clamp(draft.fps.round().to_u32(), 24u32, 120u32)
+    let proj = Project {
+        version: 1
+        title: if draft.name.trim().is_empty() { "CapCut Import" } else { draft.name.trim() }
+        video: VideoSettings {
+            width: if draft.canvas_config.width >= 64 { draft.canvas_config.width } else { 1920u32 }
+            height: if draft.canvas_config.height >= 64 { draft.canvas_config.height } else { 1080u32 }
+            fps: video_core.FrameRate { num: fps_num, den: 1 }
+        }
+        magnetic: true
+        snapping: true
+        next_id: 200
+        assets: []
+        tracks: []
+        clips: []
+        transcript: []
+        markers: []
+    }
+
+    let text_map: Map<str, str> = Map.new()
+    for tm in draft.materials.texts {
+        text_map.insert(tm.id.clone(), tm.content.clone())
+    }
+    for vm in draft.materials.videos {
+        let nm = if !vm.material_name.is_empty() { vm.material_name.clone() } else { vm.path.clone() }
+        proj.assets.push(MediaAsset {
+            id: vm.id.clone()
+            name: nm
+            path: vm.path.clone()
+            kind: .Video
+            duration_ms: std.num.max(500i64, vm.duration / 1000)
+            width: vm.width
+            height: vm.height
+            fps_num: fps_num
+            fps_den: 1
+            has_audio: true
+            accent_hue: 205
+        })
+    }
+    for am in draft.materials.audios {
+        let nm = if !am.name.is_empty() { am.name.clone() } else { am.path.clone() }
+        proj.assets.push(MediaAsset {
+            id: am.id.clone()
+            name: nm
+            path: am.path.clone()
+            kind: .Audio
+            duration_ms: std.num.max(500i64, am.duration / 1000)
+            width: 0
+            height: 0
+            fps_num: 0
+            fps_den: 1
+            has_audio: true
+            accent_hue: 280
+        })
+    }
+
+    for ti in 0..draft.tracks.len() {
+        let tr = draft.tracks[ti]
+        let tkind = match tr.r#type {
+            "audio" => TrackKind.Audio
+            "text" => TrackKind.Title
+            "sticker" => TrackKind.Title
+            _ => TrackKind.Video
+        }
+        let tid = if tr.id.is_empty() { proj.mint_id("t") } else { tr.id.clone() }
+        proj.tracks.push(Track {
+            id: tid.clone()
+            name: "${tkind.badge()}${ti + 1} ${tkind.label()}"
+            kind: tkind
+        })
+        for seg in tr.segments {
+            let cid = if seg.id.is_empty() { proj.mint_id("c") } else { seg.id.clone() }
+            let start_ms = std.num.max(0i64, seg.target_timerange.start / 1000)
+            let dur_ms = std.num.max(200i64, seg.target_timerange.duration / 1000)
+            let src_in = std.num.max(0i64, seg.source_timerange.start / 1000)
+            let ckind = match tkind {
+                .Audio => ClipKind.Audio
+                .Title => ClipKind.Title
+                _ => ClipKind.Video
+            }
+            let text_val = text_map.lookup(seg.material_id) ?? ""
+            let clip_name = if !text_val.is_empty() {
+                text_val.clone()
+            } else if proj.find_asset_idx(seg.material_id) is .Some(ai) {
+                proj.assets[ai].name.clone()
+            } else {
+                "Clip $cid"
+            }
+            proj.clips.push(Clip {
+                id: cid
+                track_id: tid.clone()
+                asset_id: seg.material_id.clone()
+                name: clip_name
+                kind: ckind
+                start_ms: start_ms
+                duration_ms: dur_ms
+                source_in_ms: src_in
+                source_duration_ms: dur_ms
+                speed: if seg.speed > 0.05 { seg.speed } else { 1.0 }
+                volume: seg.volume
+                text: text_val
+                accent_hue: if ckind == .Audio { 280u32 } else if ckind == .Title { 42u32 } else { 205u32 }
+            })
+        }
+    }
+
+    if proj.tracks.is_empty() {
+        proj.tracks = [
+            Track { id: "t_title", name: "T1 Titles", kind: .Title },
+            Track { id: "t_v1", name: "V1 Main", kind: .Video },
+            Track { id: "t_cap", name: "C1 Captions", kind: .Caption },
+            Track { id: "t_a1", name: "A1 Music", kind: .Audio },
+        ]
+    }
+    proj
+}

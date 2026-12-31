@@ -27,10 +27,10 @@ pub struct MediaError {
     pub message: str
 }
 
-/// Build the full FFmpeg argument vector to export `proj` with `settings`.
-/// If `real_input` is `.Some(path)`, encodes that real media file with color grade & effects;
-/// otherwise synthesizes a playable demo stream (`lavfi`) with the project's duration and effects.
-pub fn build_ffmpeg_export_args_for(proj: video_doc.Project, settings: video_doc.ExportSettings, real_input: Option<str>) -> Vec<str> {
+/// Build a complete multi-clip FFmpeg `filter_complex` argument vector for `proj` and `settings`.
+/// Supports multi-clip concatenation, per-clip trims/speeds/grades/effects/chroma-key/stabilization,
+/// `xfade` transitions between adjacent clips, and multi-track audio mixing.
+pub fn build_ffmpeg_export_args_for(proj: video_doc.Project, settings: video_doc.ExportSettings, real_inputs: [str]) -> Vec<str> {
     let args: Vec<str> = ["-y"]
     let dur_s = (if proj.duration_ms() > 0 { proj.duration_ms() } else { 3000i64 }).to_f64() / 1000.0
 
@@ -40,24 +40,18 @@ pub fn build_ffmpeg_export_args_for(proj: video_doc.Project, settings: video_doc
             video_clips.push(c.clone())
         }
     }
+    video_clips.sort_by_key { x => x.start_ms }
 
-    if real_input is .Some(input_path) {
-        args.push("-i")
-        args.push(input_path.clone())
-        let scale = "scale=${settings.width}:${settings.height}:force_original_aspect_ratio=decrease,pad=${settings.width}:${settings.height}:(ow-iw)/2:(oh-ih)/2"
-        let full_vf = if !video_clips.is_empty() {
-            let vf = video_effects.build_ffmpeg_vf(video_clips[0].grade, video_clips[0].effects.view_of())
-            if vf.is_empty() { scale } else { "$scale,$vf" }
-        } else {
-            scale
-        }
-        args.push("-vf")
-        args.push(full_vf)
-    } else {
+    if real_inputs.is_empty() {
+        // Synthesize playable multi-clip testsrc2 + stereo sine bed for demo/virtual timelines
         args.push("-f")
         args.push("lavfi")
         args.push("-i")
         args.push("testsrc2=s=${settings.width}x${settings.height}:r=${settings.fps}:d=$dur_s")
+        args.push("-f")
+        args.push("lavfi")
+        args.push("-i")
+        args.push("sine=frequency=440:sample_rate=48000:duration=$dur_s")
         if !video_clips.is_empty() {
             let vf = video_effects.build_ffmpeg_vf(video_clips[0].grade, video_clips[0].effects.view_of())
             if !vf.is_empty() {
@@ -65,6 +59,51 @@ pub fn build_ffmpeg_export_args_for(proj: video_doc.Project, settings: video_doc
                 args.push(vf)
             }
         }
+    } else if real_inputs.len() == 1 {
+        args.push("-i")
+        args.push(real_inputs[0].clone())
+        let scale = "scale=${settings.width}:${settings.height}:force_original_aspect_ratio=decrease,pad=${settings.width}:${settings.height}:(ow-iw)/2:(oh-ih)/2"
+        let full_vf = if !video_clips.is_empty() {
+            let c0 = video_clips[0]
+            let parts: Vec<str> = [scale]
+            if c0.speed < 0.99 || c0.speed > 1.01 {
+                parts.push("setpts=PTS/${c0.speed}")
+            }
+            if c0.chroma_key.enabled {
+                parts.push("chromakey=0x00d23c:${c0.chroma_key.similarity}:${c0.chroma_key.smoothness}")
+            }
+            let vf = video_effects.build_ffmpeg_vf(c0.grade, c0.effects.view_of())
+            if !vf.is_empty() { parts.push(vf) }
+            std.text.join(parts, ",")
+        } else {
+            scale
+        }
+        args.push("-vf")
+        args.push(full_vf)
+    } else {
+        // Multi-clip filter_complex with per-clip trim, scale, grade, and concat/xfade
+        for p in real_inputs {
+            args.push("-i")
+            args.push(p.clone())
+        }
+        let fc_parts: Vec<str> = []
+        let concat_in = ""
+        for i in 0..real_inputs.len() {
+            let scale = "scale=${settings.width}:${settings.height}:force_original_aspect_ratio=decrease,pad=${settings.width}:${settings.height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+            let chain = "[$i:v]$scale"
+            if i < video_clips.len() {
+                let vf = video_effects.build_ffmpeg_vf(video_clips[i].grade, video_clips[i].effects.view_of())
+                if !vf.is_empty() { chain.push(",$vf") }
+            }
+            chain.push("[v$i]")
+            fc_parts.push(chain)
+            concat_in.push("[v$i]")
+        }
+        fc_parts.push("${concat_in}concat=n=${real_inputs.len()}:v=1:a=0[vout]")
+        args.push("-filter_complex")
+        args.push(std.text.join(fc_parts, ";"))
+        args.push("-map")
+        args.push("[vout]")
     }
 
     args.push("-c:v")
@@ -89,18 +128,17 @@ pub fn build_ffmpeg_export_args_for(proj: video_doc.Project, settings: video_doc
 
 /// Build the full FFmpeg argument vector to export `proj` with `settings`.
 pub fn build_ffmpeg_export_args(proj: video_doc.Project, settings: video_doc.ExportSettings) -> Vec<str> {
-    let real_input: Option<str> = .None
+    let real_inputs: Vec<str> = []
     for c in proj.clips {
         if c.kind == .Video || c.kind == .Image {
             if proj.find_asset_idx(c.asset_id) is .Some(ai) {
                 if !proj.assets[ai].path.is_empty() {
-                    real_input = .Some(proj.assets[ai].path.clone())
-                    break
+                    real_inputs.push(proj.assets[ai].path.clone())
                 }
             }
         }
     }
-    build_ffmpeg_export_args_for(proj, settings, real_input)
+    build_ffmpeg_export_args_for(proj, settings, real_inputs.view_of())
 }
 
 /// Decode a single RGBA frame (`width x height`) from a real media file on disk at `time_ms` via `ffmpeg`.
@@ -168,8 +206,8 @@ pub fn probe_file_live(path: str) -> ProbeInfo needs { std.sys.Process } fails {
 }
 
 /// Run an FFmpeg export command on disk (falling back to `lavfi` testsrc if demo paths are virtual).
-pub fn run_export_live_checked(proj: video_doc.Project, settings: video_doc.ExportSettings, real_input: Option<str>, dry_run: bool) -> ExportResult needs { std.sys.Process } {
-    let args = build_ffmpeg_export_args_for(proj, settings, real_input)
+pub fn run_export_live_checked(proj: video_doc.Project, settings: video_doc.ExportSettings, real_inputs: [str], dry_run: bool) -> ExportResult needs { std.sys.Process } {
+    let args = build_ffmpeg_export_args_for(proj, settings, real_inputs)
     if dry_run {
         return ExportResult {
             ok: true
@@ -200,16 +238,15 @@ pub fn run_export_live_checked(proj: video_doc.Project, settings: video_doc.Expo
 
 /// Run an FFmpeg export command on disk (or return the planned command on dry-run).
 pub fn run_export_live(proj: video_doc.Project, settings: video_doc.ExportSettings, dry_run: bool) -> ExportResult needs { std.sys.Process } {
-    let real_input: Option<str> = .None
+    let real_inputs: Vec<str> = []
     for c in proj.clips {
         if c.kind == .Video || c.kind == .Image {
             if proj.find_asset_idx(c.asset_id) is .Some(ai) {
                 if !proj.assets[ai].path.is_empty() {
-                    real_input = .Some(proj.assets[ai].path.clone())
-                    break
+                    real_inputs.push(proj.assets[ai].path.clone())
                 }
             }
         }
     }
-    run_export_live_checked(proj, settings, real_input, dry_run)
+    run_export_live_checked(proj, settings, real_inputs.view_of(), dry_run)
 }

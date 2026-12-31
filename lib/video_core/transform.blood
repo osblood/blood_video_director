@@ -172,3 +172,99 @@ pub fn AspectPreset.label(p: AspectPreset) -> str {
         .Portrait4x5 => "4:5 Social (1080x1350)"
     }
 }
+
+/// Spatial clip mask shape.
+@derive(Copy, Eq, std.Json)
+pub enum MaskShape {
+    None
+    Rectangle
+    Circle
+    Linear
+}
+
+pub fn MaskShape.label(m: MaskShape) -> str {
+    match m {
+        .None => "None"
+        .Rectangle => "Rectangle"
+        .Circle => "Circle / Oval"
+        .Linear => "Linear Split"
+    }
+}
+
+/// Keyframeable spatial clip mask (normalized 0..1 coordinates).
+@derive(Copy, std.Json)
+pub struct ClipMask {
+    pub shape: MaskShape = .None
+    pub center_x: f64 = 0.5
+    pub center_y: f64 = 0.5
+    pub width: f64 = 0.7
+    pub height: f64 = 0.7
+    pub feather: f64 = 0.08
+    pub invert: bool = false
+}
+
+/// Green-screen / chroma key matting parameters.
+@derive(Copy, std.Json)
+pub struct ChromaKey {
+    pub enabled: bool = false
+    pub key_r: u8 = 0
+    pub key_g: u8 = 210
+    pub key_b: u8 = 60
+    pub similarity: f64 = 0.28
+    pub smoothness: f64 = 0.12
+}
+
+/// Speed ramp control point (`time_frac` in 0..1, `speed` multiplier in 0.1..8.0).
+@derive(Copy, std.Json)
+pub struct SpeedRampPoint {
+    pub time_frac: f64 = 0.0
+    pub speed: f64 = 1.0
+}
+
+/// Built-in vector stickers & graphic overlays.
+@derive(Copy, Eq, std.Json)
+pub enum StickerKind {
+    Arrow
+    Star
+    Heart
+    Badge
+    Callout
+    Frame
+    Sparkle
+    Subscribe
+}
+
+pub fn StickerKind.label(k: StickerKind) -> str {
+    match k {
+        .Arrow => "Arrow Pointer"
+        .Star => "Gold Star"
+        .Heart => "Heart Reaction"
+        .Badge => "LIVE Badge"
+        .Callout => "Speech Callout"
+        .Frame => "Cinema Frame"
+        .Sparkle => "Sparkle Burst"
+        .Subscribe => "Subscribe Pill"
+    }
+}
+
+pub fn StickerKind.from_name(s: str) -> StickerKind {
+    match std.text.ascii_lower_str(s.trim()) {
+        "arrow" => .Arrow
+        "star" => .Star
+        "heart" => .Heart
+        "badge" => .Badge
+        "callout" => .Callout
+        "frame" => .Frame
+        "sparkle" => .Sparkle
+        _ => .Subscribe
+    }
+}
+
+/// Word-level styling override inside a title or caption clip.
+@derive(std.Json)
+pub struct WordStyle {
+    pub word_index: u64 = 0
+    pub hex_color: str = "#FFD166"
+    pub scale: f64 = 1.15
+    pub bold: bool = true
+}

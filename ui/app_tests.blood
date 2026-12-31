@@ -1,4 +1,4 @@
-/// Hostless PoraUI harness tests for `hvideo_ui` across playback, editing, themes, and modals.
+/// Hostless PoraUI harness tests for `hvideo_ui` across playback, keyframes, masks, stickers, templates, AI tools, and modals.
 namespace hvideo_ui
 
 test "play button toggles live playback and advances playhead" {
@@ -34,13 +34,34 @@ test "split clip, undo, redo, and theme toggle in harness" {
     assert !h.model.dark
 }
 
-test "transcript filler word cut workflow" {
+test "ai tab cuts filler words, aligns to beat, and reframes 9:16 shorts" {
     let m = Model.for_scene("transcript", false)
     let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
     h.redraw()
     assert h.click("root/root_stack/workspace/main_split/left_panel/left_scroll/left_body/cut_fillers_btn")
     h.redraw()
     assert h.model.status.contains("2 filler words")
+
+    assert h.click("root/root_stack/workspace/main_split/left_panel/left_scroll/left_body/ai_r1/ai_beat")
+    h.redraw()
+    assert h.model.status.contains("120 BPM")
+
+    assert h.click("root/root_stack/workspace/main_split/left_panel/left_scroll/left_body/ai_r1/ai_shorts")
+    h.redraw()
+    assert h.model.session.history.current.video.width == 1080
+    assert h.model.session.history.current.video.height == 1920
+}
+
+test "color inspector applies LUT, mask, and chroma key" {
+    let m = Model.for_scene("color", true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, true)
+    h.redraw()
+    assert h.click("root/root_stack/workspace/main_split/inspector_panel/insp_scroll/insp_body/lut_row/lut_k")
+    h.redraw()
+    assert h.model.session.selected_clip().is_some()
+    assert h.click("root/root_stack/workspace/main_split/inspector_panel/insp_scroll/insp_body/msk_row/mk_c")
+    h.redraw()
+    assert h.model.status.contains("Circle")
 }
 
 test "export modal opens and plans ffmpeg export" {

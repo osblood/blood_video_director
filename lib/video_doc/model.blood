@@ -37,6 +37,7 @@ pub enum ClipKind {
     Image
     Title
     Caption
+    Sticker
     ColorCard
 }
 
@@ -100,6 +101,7 @@ pub struct MediaAsset {
     pub fps_den: u32 = 1
     pub has_audio: bool = true
     pub accent_hue: u32 = 210
+    pub waveform: Vec<u8> = []
 }
 
 @derive(std.Json)
@@ -120,16 +122,30 @@ pub struct Clip {
     pub blend_mode: video_core.BlendMode = .Normal
     pub transform: video_core.Transform2D = video_core.Transform2D {}
     pub grade: video_core.ColorGrade = video_core.ColorGrade {}
+    pub mask: video_core.ClipMask = video_core.ClipMask {}
+    pub chroma_key: video_core.ChromaKey = video_core.ChromaKey {}
+    pub lut_name: str = "none"
+    pub stabilize: f64 = 0.0
+    pub bg_removed: bool = false
     pub volume: f64 = 1.0
     pub muted: bool = false
     pub effects: Vec<video_effects.AppliedEffect> = []
     pub transition_in: str = ""
     pub transition_in_ms: i64 = 500
     pub text: str = ""
+    pub text_style_id: str = "cinema_gold"
+    pub word_styles: Vec<video_core.WordStyle> = []
     pub caption_style: video_effects.CaptionStyle = .Karaoke
+    pub sticker: Option<video_core.StickerKind> = .None
     pub accent_hue: u32 = 210
+    pub linked_clip_id: str = ""
     pub opacity_keys: Vec<video_core.Keyframe> = []
     pub scale_keys: Vec<video_core.Keyframe> = []
+    pub x_keys: Vec<video_core.Keyframe> = []
+    pub y_keys: Vec<video_core.Keyframe> = []
+    pub rotation_keys: Vec<video_core.Keyframe> = []
+    pub volume_keys: Vec<video_core.Keyframe> = []
+    pub speed_ramp: Vec<video_core.SpeedRampPoint> = []
 }
 
 pub fn Clip.end_ms(c: Clip) -> i64 {

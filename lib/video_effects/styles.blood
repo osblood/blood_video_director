@@ -1,0 +1,41 @@
+/// Built-in Title & Text Style catalogue (ported from Concat's text style library).
+namespace video_effects
+
+@derive(std.Json)
+pub struct TextStyleDef {
+    pub id: str = "cinema_gold"
+    pub name: str = "Cinema Gold"
+    pub category: str = "Cinematic"
+    pub fg_r: u8 = 255
+    pub fg_g: u8 = 248
+    pub fg_b: u8 = 225
+    pub bg_r: u8 = 16
+    pub bg_g: u8 = 18
+    pub bg_b: u8 = 28
+    pub bg_alpha: f64 = 0.72
+    pub border_r: u8 = 245
+    pub border_g: u8 = 195
+    pub border_b: u8 = 75
+    pub scale: u32 = 2
+}
+
+pub fn builtin_text_styles() -> Vec<TextStyleDef> {
+    [
+        TextStyleDef { id: "cinema_gold", name: "Cinema Gold", category: "Cinematic", fg_r: 255u8, fg_g: 248u8, fg_b: 220u8, bg_r: 14u8, bg_g: 16u8, bg_b: 24u8, bg_alpha: 0.72, border_r: 245u8, border_g: 195u8, border_b: 75u8, scale: 2u32 },
+        TextStyleDef { id: "viral_pop", name: "Viral Pop Yellow", category: "Shorts", fg_r: 255u8, fg_g: 230u8, fg_b: 40u8, bg_r: 12u8, bg_g: 12u8, bg_b: 14u8, bg_alpha: 0.85, border_r: 255u8, border_g: 68u8, border_b: 92u8, scale: 2u32 },
+        TextStyleDef { id: "neon_cyber", name: "Neon Cyber", category: "Glow", fg_r: 72u8, fg_g: 245u8, fg_b: 255u8, bg_r: 18u8, bg_g: 8u8, bg_b: 38u8, bg_alpha: 0.78, border_r: 235u8, border_g: 56u8, border_b: 210u8, scale: 2u32 },
+        TextStyleDef { id: "clean_white", name: "Minimal White", category: "Editorial", fg_r: 255u8, fg_g: 255u8, fg_b: 255u8, bg_r: 0u8, bg_g: 0u8, bg_b: 0u8, bg_alpha: 0.45, border_r: 220u8, border_g: 225u8, border_b: 235u8, scale: 2u32 },
+        TextStyleDef { id: "breaking_red", name: "Breaking News", category: "Broadcast", fg_r: 255u8, fg_g: 255u8, fg_b: 255u8, bg_r: 210u8, bg_g: 26u8, bg_b: 46u8, bg_alpha: 0.92, border_r: 255u8, border_g: 255u8, border_b: 255u8, scale: 2u32 },
+        TextStyleDef { id: "retro_vhs", name: "Retro VHS Green", category: "Retro", fg_r: 110u8, fg_g: 255u8, fg_b: 150u8, bg_r: 8u8, bg_g: 22u8, bg_b: 14u8, bg_alpha: 0.80, border_r: 60u8, border_g: 220u8, border_b: 110u8, scale: 2u32 },
+        TextStyleDef { id: "podcast_pill", name: "Podcast Pill", category: "Social", fg_r: 245u8, fg_g: 245u8, fg_b: 250u8, bg_r: 36u8, bg_g: 92u8, bg_b: 240u8, bg_alpha: 0.88, border_r: 130u8, border_g: 175u8, border_b: 255u8, scale: 2u32 },
+        TextStyleDef { id: "editorial_ink", name: "Paper & Ink", category: "Editorial", fg_r: 20u8, fg_g: 22u8, fg_b: 28u8, bg_r: 248u8, bg_g: 244u8, bg_b: 235u8, bg_alpha: 0.94, border_r: 30u8, border_g: 32u8, border_b: 40u8, scale: 2u32 },
+    ]
+}
+
+pub fn find_text_style(id: str) -> TextStyleDef {
+    let all = builtin_text_styles()
+    for st in all {
+        if st.id == id { return st.clone() }
+    }
+    all[0].clone()
+}

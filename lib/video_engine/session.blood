@@ -149,6 +149,27 @@ pub fn Session.render_preview(s: Session, width: u32, height: u32) -> video_rend
     video_render.render_frame(s.history.current, s.playhead_ms, width, height)
 }
 
+/// Render a software preview frame with optional safe-area & center-axis guides (`S` shortcut).
+pub fn Session.render_preview_guided(s: Session, width: u32, height: u32, show_guides: bool) -> video_render.FrameRGBA {
+    video_render.render_frame_with_guides(s.history.current, s.playhead_ms, width, height, show_guides)
+}
+
+/// Import a CapCut `draft_content.json` file into a live editing `Session`.
+pub fn Session.from_capcut_file(path: str) -> Session needs { std.sys.Fs } fails { video_doc.EditError } {
+    let raw = std.sys.Fs.read_text(path) catch { _ => fail video_doc.EditError { code: "io", message: "Cannot read CapCut file $path" } }
+    let proj = video_doc.import_capcut_json(raw)?
+    let first_clip: Option<str> = if proj.clips.is_empty() { .None } else { .Some(proj.clips[0].id.clone()) }
+    Session {
+        history: video_doc.History.new(move proj)
+        path: .Some(path.clone())
+        dirty: true
+        playhead_ms: 0
+        selected_clip_id: first_clip
+        zoom_px_per_sec: 64.0
+        playing: false
+    }
+}
+
 /// Import an SRT string onto the first caption track (creating one if needed).
 pub fn Session.import_srt(mut s: Session, srt_text: str) -> u64 fails { video_doc.EditError } {
     let cues = video_effects.parse_srt(srt_text)
