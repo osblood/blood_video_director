@@ -1,0 +1,16 @@
+/// `video_server` (`hvideo`): headless OSchema binary RPC server and video editing CLI (zero UI/GPU dependencies).
+Package {
+    name: "video_server"
+    entry: "video_server.main"
+    ffi: Ffi { symbols: ["hero_carried_*"], common: Link { c_sources: ["gen/carried.c"], include_dirs: ["gen"] } }
+    deps: [
+        Dep { name: "video_core", source: .Path { path: "../lib/video_core" } }
+        Dep { name: "video_effects", source: .Path { path: "../lib/video_effects" } }
+        Dep { name: "video_doc", source: .Path { path: "../lib/video_doc" } }
+        Dep { name: "video_render", source: .Path { path: "../lib/video_render" } }
+        Dep { name: "video_media", source: .Path { path: "../lib/video_media" }, caps: [.Process] }
+        Dep { name: "video_engine", source: .Path { path: "../lib/video_engine" }, caps: [.Fs] }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+    ]
+}

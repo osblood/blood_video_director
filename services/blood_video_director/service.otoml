@@ -1,0 +1,17 @@
+O:
+format      = "hero.service/1"
+name        = "blood_video_director"
+title       = "Blood Video Director"
+line        = "Frame-accurate non-linear video editing, multi-track timelines, transcript cutting, captions/SRT, effects, and FFmpeg export for people and agents"
+description = "Creates, opens, edits, composites, captions, and exports multi-track video timelines (.bvideo, MP4/HEVC/AV1/ProRes, SRT) headlessly over binary RPC."
+status      = "construction"
+tags        = ["video", "editor", "timeline", "creative", "ffmpeg"]
+
+[[programs]]
+name = "hvideo"
+kind = "daemon"
+dir  = "server"
+line = "Headless binary RPC server (--server) and video editing command-line tool."
+
+[run]
+args = ["--server"]

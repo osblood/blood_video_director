@@ -1,0 +1,12 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_video_director"
+domain  = "system"
+summary = "Liveness ping and health metrics for blood_video_director."
+
+purposes = [
+  "check if blood_video_director is running",
+  "ping the blood_video_director service",
+  "get blood_video_director health and open project count",
+]

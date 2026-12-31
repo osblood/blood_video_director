@@ -1,0 +1,92 @@
+/// Live RPC implementation of `blood_video_director.timeline`.
+namespace video_server.timeline
+
+priv fn failed(code: str, msg: str) -> rpcbin.Fault {
+    rpcbin.declared(0, "[$code] $msg", .None)
+}
+
+priv fn run_edit(project_id: str, cmd: video_doc.EditCommand) -> EditAck
+    needs { video_server.VideoStore }
+    fails { rpcbin.Fault }
+{
+    let .Some(s) = video_server.VideoStore.get_proj(project_id) else {
+        fail failed("not_found", "Project '$project_id' not found")
+    }
+    let summary = s.apply(cmd) catch { e => fail failed(e.code, e.message) }
+    let ack = EditAck {
+        summary: summary
+        clip_count: s.history.current.clips.len()
+        duration_ms: s.history.current.duration_ms()
+    }
+    let _ = video_server.VideoStore.put_proj(project_id, move s)
+    ack
+}
+
+pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, video_server.VideoStore } {
+    fn timeline_clips(project_id: str) -> Vec<ClipInfo> fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(project_id) else {
+            fail failed("not_found", "Project '$project_id' not found")
+        }
+        let out: Vec<ClipInfo> = []
+        for c in s.history.current.clips {
+            out.push(video_server.clip_info_of(c))
+        }
+        out
+    }
+
+    fn title_add(request: TitleAdd) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let tid = if request.track_id.is_empty() { "t_title" } else { request.track_id.clone() }
+        run_edit(request.project_id, .AddTitleClip {
+            track_id: tid
+            start_ms: request.start_ms
+            duration_ms: request.duration_ms
+            text: request.text.clone()
+        })?
+    }
+
+    fn caption_add(request: CaptionAdd) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let tid = if request.track_id.is_empty() { "t_cap" } else { request.track_id.clone() }
+        run_edit(request.project_id, .AddCaptionClip {
+            track_id: tid
+            start_ms: request.start_ms
+            duration_ms: request.duration_ms
+            text: request.text.clone()
+            style: .Karaoke
+        })?
+    }
+
+    fn clip_split(request: ClipSplit) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .SplitClip { clip_id: request.clip_id.clone(), at_ms: request.at_ms })?
+    }
+
+    fn clip_delete(request: ClipDelete) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .DeleteClip { clip_id: request.clip_id.clone(), ripple: request.ripple })?
+    }
+
+    fn effect_apply(request: ClipEffectAdd) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(request.project_id, .AddClipEffect {
+            clip_id: request.clip_id.clone()
+            effect_id: request.effect_id.clone()
+            intensity: request.intensity
+        })?
+    }
+
+    fn transcript_cut_fillers(project_id: str) -> EditAck fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        run_edit(project_id, .RemoveFillerWords)?
+    }
+
+    fn captions_export_srt(project_id: str) -> str fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(project_id) else {
+            fail failed("not_found", "Project '$project_id' not found")
+        }
+        s.history.current.export_srt()
+    }
+}

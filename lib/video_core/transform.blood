@@ -1,0 +1,174 @@
+/// Transforms, blend modes, color grading, easing curves, and keyframe interpolation.
+namespace video_core
+
+/// Compositing blend mode for video/overlay clips.
+@derive(Copy, Eq, std.Json)
+pub enum BlendMode {
+    Normal
+    Multiply
+    Screen
+    Overlay
+    Add
+    Darken
+    Lighten
+}
+
+pub fn BlendMode.label(m: BlendMode) -> str {
+    match m {
+        .Normal => "Normal"
+        .Multiply => "Multiply"
+        .Screen => "Screen"
+        .Overlay => "Overlay"
+        .Add => "Add"
+        .Darken => "Darken"
+        .Lighten => "Lighten"
+    }
+}
+
+pub fn BlendMode.from_name(s: str) -> BlendMode {
+    let low = std.text.ascii_lower_str(s.trim())
+    match low {
+        "multiply" => .Multiply
+        "screen" => .Screen
+        "overlay" => .Overlay
+        "add" | "linear_dodge" => .Add
+        "darken" => .Darken
+        "lighten" => .Lighten
+        _ => .Normal
+    }
+}
+
+/// 2D clip spatial transform (normalized offsets in frame fractions, scale, rotation degrees).
+@derive(Copy, std.Json)
+pub struct Transform2D {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub scale_x: f64 = 1.0
+    pub scale_y: f64 = 1.0
+    pub rotation_deg: f64 = 0.0
+    pub crop_left: f64 = 0.0
+    pub crop_right: f64 = 0.0
+    pub crop_top: f64 = 0.0
+    pub crop_bottom: f64 = 0.0
+}
+
+pub fn Transform2D.identity() -> Transform2D {
+    Transform2D {}
+}
+
+/// Per-clip non-destructive color grading controls.
+@derive(Copy, std.Json)
+pub struct ColorGrade {
+    pub exposure: f64 = 0.0      // -2.0 .. +2.0 EV
+    pub contrast: f64 = 1.0      // 0.0 .. 2.0
+    pub saturation: f64 = 1.0    // 0.0 .. 2.0
+    pub temperature: f64 = 0.0   // -1.0 (cool) .. +1.0 (warm)
+    pub tint: f64 = 0.0          // -1.0 (green) .. +1.0 (magenta)
+    pub vignette: f64 = 0.0      // 0.0 .. 1.0
+    pub highlights: f64 = 0.0    // -1.0 .. +1.0
+    pub shadows: f64 = 0.0       // -1.0 .. +1.0
+}
+
+pub fn ColorGrade.neutral() -> ColorGrade {
+    ColorGrade {}
+}
+
+pub fn ColorGrade.is_neutral(g: ColorGrade) -> bool {
+    g.exposure == 0.0
+        && g.contrast == 1.0
+        && g.saturation == 1.0
+        && g.temperature == 0.0
+        && g.tint == 0.0
+        && g.vignette == 0.0
+        && g.highlights == 0.0
+        && g.shadows == 0.0
+}
+
+/// Keyframe interpolation curve.
+@derive(Copy, Eq, std.Json)
+pub enum Easing {
+    Linear
+    EaseIn
+    EaseOut
+    EaseInOut
+    Hold
+}
+
+pub fn Easing.eval(e: Easing, t0: f64) -> f64 {
+    let t = std.num.clamp(t0, 0.0, 1.0)
+    match e {
+        .Linear => t
+        .Hold => if t >= 1.0 { 1.0 } else { 0.0 }
+        .EaseIn => t * t * t
+        .EaseOut => {
+            let u = 1.0 - t
+            1.0 - u * u * u
+        }
+        .EaseInOut => {
+            if t < 0.5 { 4.0 * t * t * t }
+            else {
+                let u = -2.0 * t + 2.0
+                1.0 - (u * u * u) / 2.0
+            }
+        }
+    }
+}
+
+/// A single keyframe on a clip property (`time_frac` in 0.0..=1.0 of clip duration).
+@derive(Copy, std.Json)
+pub struct Keyframe {
+    pub time_frac: f64 = 0.0
+    pub value: f64 = 0.0
+    pub easing: Easing = .EaseInOut
+}
+
+/// Sample a sorted keyframe list at normalized clip time `u` in `0.0..=1.0`.
+pub fn sample_keyframes(keys: [Keyframe], u0: f64, fallback: f64) -> f64 {
+    if keys.is_empty() { return fallback }
+    let u = std.num.clamp(u0, 0.0, 1.0)
+    if u <= keys[0].time_frac { return keys[0].value }
+    let last = keys.len() - 1
+    if u >= keys[last].time_frac { return keys[last].value }
+    for i in 0..last {
+        let a = keys[i]
+        let b = keys[i + 1]
+        if u >= a.time_frac && u <= b.time_frac {
+            let span = b.time_frac - a.time_frac
+            if span <= 0.000001 { return b.value }
+            let local_t = (u - a.time_frac) / span
+            let eased = a.easing.eval(local_t)
+            return a.value + (b.value - a.value) * eased
+        }
+    }
+    keys[last].value
+}
+
+/// Aspect ratio presets (16:9 YouTube, 9:16 Shorts/Reels/TikTok, 1:1 Square, 4:5 Portrait, 4K UHD).
+@derive(Copy, Eq, std.Json)
+pub enum AspectPreset {
+    Landscape1080p
+    VerticalShorts
+    Square1080
+    Cinema4K
+    Portrait4x5
+}
+
+pub fn AspectPreset.dimensions(p: AspectPreset) -> (u32, u32) {
+    match p {
+        .Landscape1080p => (1920u32, 1080u32)
+        .VerticalShorts => (1080u32, 1920u32)
+        .Square1080 => (1080u32, 1080u32)
+        .Cinema4K => (3840u32, 2160u32)
+        .Portrait4x5 => (1080u32, 1350u32)
+    }
+}
+
+pub fn AspectPreset.label(p: AspectPreset) -> str {
+    match p {
+        .Landscape1080p => "16:9 HD (1920x1080)"
+        .VerticalShorts => "9:16 Shorts (1080x1920)"
+        .Square1080 => "1:1 Square (1080x1080)"
+        .Cinema4K => "16:9 4K UHD (3840x2160)"
+        .Portrait4x5 => "4:5 Social (1080x1350)"
+    }
+}

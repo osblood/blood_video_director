@@ -1,0 +1,37 @@
+/// Unit tests for `video_doc`.
+namespace video_doc
+
+test "demo project split, ripple delete, undo, redo, and json round-trip" {
+    let h = History.new(Project.demo_project())
+    let initial_clips = h.current.clips.len()
+    assert initial_clips == 8
+    assert h.current.duration_ms() == 14000
+
+    let _ = h.commit(.SplitClip { clip_id: "c_v1", at_ms: 2500 }) catch { _ => assert false }
+    assert h.current.clips.len() == initial_clips + 1
+    assert h.can_undo()
+
+    let _ = h.commit(.DeleteClip { clip_id: "c_v1", ripple: true }) catch { _ => assert false }
+    assert h.current.clips.len() == initial_clips
+
+    assert h.undo()
+    assert h.current.clips.len() == initial_clips + 1
+    assert h.undo()
+    assert h.current.clips.len() == initial_clips
+    assert h.redo()
+    assert h.current.clips.len() == initial_clips + 1
+
+    let raw = h.current.to_json()
+    let decoded = Project.from_json(raw) catch { _ => Project.demo_project() }
+    assert decoded.title == h.current.title
+    assert decoded.clips.len() == h.current.clips.len()
+}
+
+test "transcript filler removal and srt export" {
+    let h = History.new(Project.demo_project())
+    let msg = h.commit(.RemoveFillerWords) catch { _ => "" }
+    assert msg.contains("2 filler words")
+    let srt = h.current.export_srt()
+    assert srt.contains("Cut your video by editing its transcript.")
+    assert srt.contains("00:00:00,400 --> 00:00:04,600")
+}

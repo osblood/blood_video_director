@@ -1,0 +1,8 @@
+/// `video_doc`: video project document model, multi-track timeline, transcript words, validated edit commands, undo/redo history, and `.bvideo` JSON persistence.
+Package {
+    name: "video_doc"
+    deps: [
+        Dep { name: "video_core", source: .Path { path: "../video_core" } }
+        Dep { name: "video_effects", source: .Path { path: "../video_effects" } }
+    ]
+}

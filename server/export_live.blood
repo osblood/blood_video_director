@@ -1,0 +1,52 @@
+/// Live RPC implementation of `blood_video_director.export`.
+namespace video_server.export
+
+priv fn parse_codec(raw: str) -> video_doc.VideoCodec {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "hevc" | "h265" | "h.265" => .Hevc
+        "av1" => .Av1
+        "prores" => .ProRes
+        _ => .H264
+    }
+}
+
+priv fn failed(code: str, msg: str) -> rpcbin.Fault {
+    rpcbin.declared(0, "[$code] $msg", .None)
+}
+
+pub layer ExportApi.Live: ExportApi needs { rpcbin.Caller, video_server.VideoStore, std.sys.Fs, std.sys.Process } {
+    fn export_video(request: ExportRequest) -> ExportReply fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(request.project_id) else {
+            fail failed("not_found", "Project '${request.project_id}' not found")
+        }
+        let settings = video_doc.ExportSettings {
+            output_path: if request.output_path.is_empty() { "export.mp4" } else { request.output_path.clone() }
+            width: if request.width >= 64 { request.width } else { s.history.current.video.width }
+            height: if request.height >= 64 { request.height } else { s.history.current.video.height }
+            fps: if request.fps > 0 { request.fps } else { 30u32 }
+            codec: parse_codec(request.codec)
+        }
+        let res = video_media.run_export_live(s.history.current, settings, request.dry_run)
+        ExportReply {
+            ok: res.ok
+            output_path: res.output_path
+            command: "ffmpeg ${std.text.join(res.ffmpeg_args, " ")}"
+            message: res.message
+        }
+    }
+
+    fn render_frame(request: FrameRequest) -> str fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(request.project_id) else {
+            fail failed("not_found", "Project '${request.project_id}' not found")
+        }
+        let w = if request.width >= 16 { request.width } else { 320u32 }
+        let h = if request.height >= 16 { request.height } else { 180u32 }
+        let frame = video_render.render_frame(s.history.current, request.time_ms, w, h)
+        let ppm = video_render.encode_ppm(frame)
+        let out_path = if request.output_ppm.is_empty() { "frame.ppm" } else { request.output_ppm.clone() }
+        std.sys.Fs.write(out_path, ppm) catch { e => fail failed("io", "Cannot write $out_path: ${e.kind}") }
+        out_path
+    }
+}

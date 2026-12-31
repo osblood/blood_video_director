@@ -1,0 +1,14 @@
+O:
+format  = "hero.intent/1"
+level   = "module"
+module  = "blood_video_director"
+summary = "Frame-accurate non-linear video editing, multi-track timelines, transcript cutting, captions/SRT, effects, and 4K FFmpeg export."
+
+purposes = [
+  "create or open a video editing project",
+  "split, trim, ripple-delete, and arrange video, title, caption, and audio clips",
+  "edit video by cutting words or filler words from its transcript",
+  "apply color grades, filters, transitions, and audio effects",
+  "import or export SRT subtitles and captions",
+  "render preview frames or export timelines with FFmpeg",
+]

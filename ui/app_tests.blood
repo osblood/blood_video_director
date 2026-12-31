@@ -1,0 +1,40 @@
+/// Hostless PoraUI harness tests for `hvideo_ui` across workflows, themes, and modals.
+namespace hvideo_ui
+
+test "split clip, undo, redo, and theme toggle in harness" {
+    let m = Model.demo(true)
+    let initial = m.session.history.current.clips.len()
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, true)
+    h.redraw()
+    assert h.click("root/root_stack/workspace/main_split/monitor_col/transport/tr_split")
+    h.redraw()
+    assert h.model.session.history.current.clips.len() == initial + 1
+    assert h.model.session.history.can_undo()
+
+    assert h.click("root/root_stack/workspace/header/btn_undo")
+    h.redraw()
+    assert h.model.session.history.current.clips.len() == initial
+
+    assert h.click("root/root_stack/workspace/header/btn_theme")
+    h.redraw()
+    assert !h.model.dark
+}
+
+test "transcript filler word cut workflow" {
+    let m = Model.for_scene("transcript", false)
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
+    h.redraw()
+    assert h.click("root/root_stack/workspace/main_split/left_panel/left_scroll/left_body/cut_fillers_btn")
+    h.redraw()
+    assert h.model.status.contains("2 filler words")
+}
+
+test "export modal opens and plans ffmpeg export" {
+    let m = Model.demo(true)
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, true)
+    h.redraw()
+    assert h.click("root/root_stack/workspace/header/btn_export")
+    h.redraw()
+    assert h.model.modal == .Export
+    assert h.model.export_preview_cmd.contains("ffmpeg")
+}

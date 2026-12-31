@@ -1,0 +1,69 @@
+/// SubRip (`.srt`) subtitle parser and serializer for captions and transcripts.
+namespace video_effects
+
+@derive(std.Json)
+pub struct SrtCue {
+    pub index: u64 = 1
+    pub start_ms: i64 = 0
+    pub end_ms: i64 = 1000
+    pub text: str = ""
+}
+
+/// Serialize a list of cues into valid SubRip (`.srt`) text.
+pub fn encode_srt(cues: [SrtCue]) -> str {
+    let out = ""
+    for i in 0..cues.len() {
+        let c = cues[i]
+        let idx = i + 1
+        let start_s = video_core.format_srt_time(c.start_ms)
+        let end_s = video_core.format_srt_time(c.end_ms)
+        out.push("$idx\n$start_s --> $end_s\n${c.text}\n\n")
+    }
+    out
+}
+
+/// Parse SubRip (`.srt`) text into structured cues.
+pub fn parse_srt(raw: str) -> Vec<SrtCue> {
+    let cues: Vec<SrtCue> = []
+    let clean = raw.replace("\r\n", "\n")
+    let lines = clean.split("\n")
+    let i: u64 = 0
+    let next_idx: u64 = 1
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() {
+            i += 1
+            continue
+        }
+        // Optional numeric index line
+        let ts_line = line.clone()
+        if !line.contains("-->") {
+            i += 1
+            if i >= lines.len() { break }
+            ts_line = lines[i].trim()
+        }
+        if !ts_line.contains("-->") {
+            i += 1
+            continue
+        }
+        let arrow = ts_line.split("-->")
+        if arrow.len() != 2 {
+            i += 1
+            continue
+        }
+        let start_ms = video_core.parse_srt_time(arrow[0]) ?? 0
+        let end_ms = video_core.parse_srt_time(arrow[1]) ?? (start_ms + 1000)
+        i += 1
+        let text_lines: Vec<str> = []
+        while i < lines.len() && !lines[i].trim().is_empty() {
+            text_lines.push(lines[i].trim())
+            i += 1
+        }
+        let body = std.text.join(text_lines, "\n")
+        if !body.is_empty() {
+            cues.push(SrtCue { index: next_idx, start_ms: start_ms, end_ms: end_ms, text: body })
+            next_idx += 1
+        }
+    }
+    cues
+}

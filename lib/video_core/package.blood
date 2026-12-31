@@ -1,0 +1,5 @@
+/// `video_core`: exact rational time, frame rates, timecodes, transforms, easing curves, blend modes, and color grading types.
+Package {
+    name: "video_core"
+    deps: []
+}

@@ -1,0 +1,12 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_video_director"
+domain  = "project"
+summary = "Create, open, save, undo/redo, and close video projects."
+
+purposes = [
+  "create a new video editing project",
+  "open or save a .bvideo project",
+  "undo or redo timeline edits",
+]

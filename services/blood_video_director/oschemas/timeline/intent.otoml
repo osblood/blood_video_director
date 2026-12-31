@@ -1,0 +1,13 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_video_director"
+domain  = "timeline"
+summary = "Multi-track timeline editing, titles, captions, effects, and transcript cuts."
+
+purposes = [
+  "list clips on a video timeline",
+  "split or delete clips on a timeline",
+  "add titles, captions, or effects to a video",
+  "export SRT subtitles",
+]

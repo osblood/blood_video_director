@@ -1,0 +1,426 @@
+/// Validated timeline edit commands and undo/redo history (ported from `concat-doc`).
+namespace video_doc
+
+pub struct EditError {
+    pub code: str
+    pub message: str
+}
+
+/// Every mutation to a `Project` is an `EditCommand`, validated before committing to `History`.
+pub enum EditCommand {
+    SetTitle(str)
+    SetVideoSettings(VideoSettings)
+    ToggleMagnetic
+    ToggleSnapping
+    AddTrack { name: str, kind: TrackKind }
+    ToggleTrackMute(str)
+    ToggleTrackLock(str)
+    ToggleTrackHidden(str)
+    ImportAsset(MediaAsset)
+    AddClip { track_id: str, asset_id: str, start_ms: i64, duration_ms: i64 }
+    AddTitleClip { track_id: str, start_ms: i64, duration_ms: i64, text: str }
+    AddCaptionClip { track_id: str, start_ms: i64, duration_ms: i64, text: str, style: video_effects.CaptionStyle }
+    MoveClip { clip_id: str, track_id: str, start_ms: i64 }
+    TrimClip { clip_id: str, new_start_ms: i64, new_duration_ms: i64 }
+    SplitClip { clip_id: str, at_ms: i64 }
+    DeleteClip { clip_id: str, ripple: bool }
+    DuplicateClip(str)
+    SetClipText { clip_id: str, text: str }
+    SetClipSpeed { clip_id: str, speed: f64 }
+    SetClipOpacity { clip_id: str, opacity: f64 }
+    SetClipBlendMode { clip_id: str, mode: video_core.BlendMode }
+    SetClipVolume { clip_id: str, volume: f64 }
+    ToggleClipMute(str)
+    FreezeClip(str)
+    SetClipGrade { clip_id: str, grade: video_core.ColorGrade }
+    SetClipTransform { clip_id: str, transform: video_core.Transform2D }
+    AddClipEffect { clip_id: str, effect_id: str, intensity: f64 }
+    ToggleClipEffect { clip_id: str, effect_id: str }
+    RemoveClipEffect { clip_id: str, effect_id: str }
+    SetClipTransition { clip_id: str, transition_id: str, duration_ms: i64 }
+    AddMarker { time_ms: i64, label: str }
+    ToggleTranscriptWord(str)
+    RemoveFillerWords
+}
+
+priv fn check_track_unlocked(proj: Project, track_id: str) fails { EditError } {
+    if proj.find_track_idx(track_id) is .Some(ti) {
+        if proj.tracks[ti].locked {
+            fail EditError { code: "locked", message: "Track '${proj.tracks[ti].name}' is locked" }
+        }
+    } else {
+        fail EditError { code: "not_found", message: "Track '$track_id' not found" }
+    }
+}
+
+/// Apply a single validated `EditCommand` to `proj`, returning a human summary of the change.
+pub fn apply_command(mut proj: Project, cmd: EditCommand) -> str fails { EditError } {
+    match cmd {
+        .SetTitle(t) => {
+            let trimmed = t.trim()
+            if trimmed.is_empty() { fail EditError { code: "invalid", message: "Project title cannot be empty" } }
+            proj.title = trimmed
+            "Renamed project to '${proj.title}'"
+        }
+        .SetVideoSettings(vs) => {
+            if vs.width < 64 || vs.height < 64 {
+                fail EditError { code: "invalid", message: "Video dimensions must be at least 64x64" }
+            }
+            let w = vs.width
+            let h = vs.height
+            proj.video = vs.clone()
+            "Updated video format to ${w}x${h}"
+        }
+        .ToggleMagnetic => {
+            proj.magnetic = !proj.magnetic
+            if proj.magnetic { "Magnetic timeline enabled" } else { "Magnetic timeline disabled" }
+        }
+        .ToggleSnapping => {
+            proj.snapping = !proj.snapping
+            if proj.snapping { "Snapping enabled" } else { "Snapping disabled" }
+        }
+        .AddTrack { name, kind } => {
+            let id = proj.mint_id("t")
+            let label = if name.trim().is_empty() { "${kind.badge()}${proj.tracks.len() + 1} ${kind.label()}" } else { name.trim() }
+            proj.tracks.push(Track { id: id, name: label.clone(), kind: kind })
+            "Added track $label"
+        }
+        .ToggleTrackMute(tid) => {
+            let .Some(i) = proj.find_track_idx(tid) else { fail EditError { code: "not_found", message: "Track not found" } }
+            proj.tracks[i].muted = !proj.tracks[i].muted
+            "Toggled mute on ${proj.tracks[i].name}"
+        }
+        .ToggleTrackLock(tid) => {
+            let .Some(i) = proj.find_track_idx(tid) else { fail EditError { code: "not_found", message: "Track not found" } }
+            proj.tracks[i].locked = !proj.tracks[i].locked
+            "Toggled lock on ${proj.tracks[i].name}"
+        }
+        .ToggleTrackHidden(tid) => {
+            let .Some(i) = proj.find_track_idx(tid) else { fail EditError { code: "not_found", message: "Track not found" } }
+            proj.tracks[i].hidden = !proj.tracks[i].hidden
+            "Toggled visibility on ${proj.tracks[i].name}"
+        }
+        .ImportAsset(asset) => {
+            let a = asset.clone()
+            if a.id.is_empty() { a.id = proj.mint_id("m") }
+            let nm = a.name.clone()
+            proj.assets.push(move a)
+            "Imported media '$nm'"
+        }
+        .AddClip { track_id, asset_id, start_ms, duration_ms } => {
+            check_track_unlocked(proj, track_id)?
+            let .Some(ai) = proj.find_asset_idx(asset_id) else {
+                fail EditError { code: "not_found", message: "Asset '$asset_id' not found" }
+            }
+            let asset = proj.assets[ai].clone()
+            let dur = if duration_ms > 0 { duration_ms } else { asset.duration_ms }
+            let st = if start_ms < 0 { 0i64 } else { start_ms }
+            let id = proj.mint_id("c")
+            proj.clips.push(Clip {
+                id: id
+                track_id: track_id.clone()
+                asset_id: asset.id.clone()
+                name: asset.name.clone()
+                kind: asset.kind
+                start_ms: st
+                duration_ms: dur
+                source_in_ms: 0
+                source_duration_ms: asset.duration_ms
+                accent_hue: asset.accent_hue
+            })
+            "Added clip '${asset.name}'"
+        }
+        .AddTitleClip { track_id, start_ms, duration_ms, text } => {
+            check_track_unlocked(proj, track_id)?
+            let id = proj.mint_id("c")
+            let st = if start_ms < 0 { 0i64 } else { start_ms }
+            let dur = if duration_ms < 200 { 3000i64 } else { duration_ms }
+            let body = if text.trim().is_empty() { "New Title" } else { text.trim() }
+            proj.clips.push(Clip {
+                id: id
+                track_id: track_id.clone()
+                asset_id: ""
+                name: body.clone()
+                kind: .Title
+                start_ms: st
+                duration_ms: dur
+                source_duration_ms: dur
+                text: body.clone()
+                accent_hue: 42
+            })
+            "Added title '$body'"
+        }
+        .AddCaptionClip { track_id, start_ms, duration_ms, text, style } => {
+            check_track_unlocked(proj, track_id)?
+            let id = proj.mint_id("c")
+            let st = if start_ms < 0 { 0i64 } else { start_ms }
+            let dur = if duration_ms < 200 { 2500i64 } else { duration_ms }
+            let body = if text.trim().is_empty() { "Caption" } else { text.trim() }
+            proj.clips.push(Clip {
+                id: id
+                track_id: track_id.clone()
+                asset_id: ""
+                name: "Caption"
+                kind: .Caption
+                start_ms: st
+                duration_ms: dur
+                source_duration_ms: dur
+                text: body.clone()
+                caption_style: style
+                accent_hue: 190
+            })
+            "Added caption '$body'"
+        }
+        .MoveClip { clip_id, track_id, start_ms } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else {
+                fail EditError { code: "not_found", message: "Clip '$clip_id' not found" }
+            }
+            check_track_unlocked(proj, proj.clips[ci].track_id)?
+            check_track_unlocked(proj, track_id)?
+            let st = if start_ms < 0 { 0i64 } else { start_ms }
+            proj.clips[ci].track_id = track_id.clone()
+            proj.clips[ci].start_ms = st
+            "Moved clip '${proj.clips[ci].name}'"
+        }
+        .TrimClip { clip_id, new_start_ms, new_duration_ms } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else {
+                fail EditError { code: "not_found", message: "Clip '$clip_id' not found" }
+            }
+            check_track_unlocked(proj, proj.clips[ci].track_id)?
+            if new_duration_ms < 100 {
+                fail EditError { code: "invalid", message: "Clip duration must be at least 100 ms" }
+            }
+            let st = if new_start_ms < 0 { 0i64 } else { new_start_ms }
+            let delta = st - proj.clips[ci].start_ms
+            proj.clips[ci].start_ms = st
+            proj.clips[ci].duration_ms = new_duration_ms
+            let new_in = proj.clips[ci].source_in_ms + delta
+            proj.clips[ci].source_in_ms = if new_in < 0 { 0i64 } else { new_in }
+            "Trimmed clip '${proj.clips[ci].name}'"
+        }
+        .SplitClip { clip_id, at_ms } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else {
+                fail EditError { code: "not_found", message: "Clip '$clip_id' not found" }
+            }
+            check_track_unlocked(proj, proj.clips[ci].track_id)?
+            let c = proj.clips[ci].clone()
+            if at_ms <= c.start_ms + 100 || at_ms >= c.end_ms() - 100 {
+                fail EditError { code: "invalid", message: "Split point must lie inside the clip" }
+            }
+            let left_dur = at_ms - c.start_ms
+            let right_dur = c.duration_ms - left_dur
+            proj.clips[ci].duration_ms = left_dur
+            let right_id = proj.mint_id("c")
+            let right = c.clone()
+            right.id = right_id
+            right.start_ms = at_ms
+            right.duration_ms = right_dur
+            right.source_in_ms = c.source_in_ms + left_dur
+            right.transition_in = ""
+            proj.clips.push(move right)
+            "Split clip '${c.name}' at ${at_ms} ms"
+        }
+        .DeleteClip { clip_id, ripple } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else {
+                fail EditError { code: "not_found", message: "Clip '$clip_id' not found" }
+            }
+            let c = proj.clips[ci].clone()
+            check_track_unlocked(proj, c.track_id)?
+            let next: Vec<Clip> = []
+            for i in 0..proj.clips.len() {
+                if i == ci { continue }
+                let item = proj.clips[i].clone()
+                if (ripple || proj.magnetic) && item.track_id == c.track_id && item.start_ms >= c.end_ms() {
+                    item.start_ms = if item.start_ms >= c.duration_ms { item.start_ms - c.duration_ms } else { 0i64 }
+                }
+                next.push(move item)
+            }
+            proj.clips = move next
+            if ripple || proj.magnetic { "Ripple-deleted '${c.name}'" } else { "Deleted '${c.name}'" }
+        }
+        .DuplicateClip(clip_id) => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else {
+                fail EditError { code: "not_found", message: "Clip '$clip_id' not found" }
+            }
+            let c = proj.clips[ci].clone()
+            check_track_unlocked(proj, c.track_id)?
+            let dup = c.clone()
+            dup.id = proj.mint_id("c")
+            dup.start_ms = c.end_ms()
+            proj.clips.push(move dup)
+            "Duplicated '${c.name}'"
+        }
+        .SetClipText { clip_id, text } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].text = text.clone()
+            "Updated clip text"
+        }
+        .SetClipSpeed { clip_id, speed } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            let clamped = std.num.clamp(speed, 0.1, 8.0)
+            proj.clips[ci].speed = clamped
+            "Set clip speed to ${clamped}x"
+        }
+        .SetClipOpacity { clip_id, opacity } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].opacity = std.num.clamp(opacity, 0.0, 1.0)
+            "Updated clip opacity"
+        }
+        .SetClipBlendMode { clip_id, mode } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].blend_mode = mode
+            "Set blend mode to ${mode.label()}"
+        }
+        .SetClipVolume { clip_id, volume } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].volume = std.num.clamp(volume, 0.0, 2.0)
+            "Updated clip volume"
+        }
+        .ToggleClipMute(clip_id) => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].muted = !proj.clips[ci].muted
+            if proj.clips[ci].muted { "Muted clip" } else { "Unmuted clip" }
+        }
+        .FreezeClip(clip_id) => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].frozen = !proj.clips[ci].frozen
+            if proj.clips[ci].frozen { "Froze clip frame" } else { "Unfroze clip" }
+        }
+        .SetClipGrade { clip_id, grade } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].grade = grade
+            "Updated color grade"
+        }
+        .SetClipTransform { clip_id, transform } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].transform = transform
+            "Updated clip transform"
+        }
+        .AddClipEffect { clip_id, effect_id, intensity } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            let .Some(def) = video_effects.find_effect(effect_id) else {
+                fail EditError { code: "not_found", message: "Unknown effect '$effect_id'" }
+            }
+            let updated = false
+            for j in 0..proj.clips[ci].effects.len() {
+                if proj.clips[ci].effects[j].id == effect_id {
+                    proj.clips[ci].effects[j].enabled = true
+                    proj.clips[ci].effects[j].intensity = std.num.clamp(intensity, 0.0, 1.0)
+                    updated = true
+                }
+            }
+            if !updated {
+                proj.clips[ci].effects.push(video_effects.AppliedEffect {
+                    id: effect_id.clone()
+                    enabled: true
+                    intensity: std.num.clamp(intensity, 0.0, 1.0)
+                })
+            }
+            "Applied ${def.name}"
+        }
+        .ToggleClipEffect { clip_id, effect_id } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            for j in 0..proj.clips[ci].effects.len() {
+                if proj.clips[ci].effects[j].id == effect_id {
+                    proj.clips[ci].effects[j].enabled = !proj.clips[ci].effects[j].enabled
+                }
+            }
+            "Toggled effect"
+        }
+        .RemoveClipEffect { clip_id, effect_id } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            let next: Vec<video_effects.AppliedEffect> = []
+            for e in proj.clips[ci].effects {
+                if e.id != effect_id { next.push(e.clone()) }
+            }
+            proj.clips[ci].effects = move next
+            "Removed effect"
+        }
+        .SetClipTransition { clip_id, transition_id, duration_ms } => {
+            let .Some(ci) = proj.find_clip_idx(clip_id) else { fail EditError { code: "not_found", message: "Clip not found" } }
+            proj.clips[ci].transition_in = transition_id.clone()
+            proj.clips[ci].transition_in_ms = std.num.clamp(duration_ms, 100i64, 3000i64)
+            if transition_id.is_empty() { "Cleared transition" } else { "Applied transition" }
+        }
+        .AddMarker { time_ms, label } => {
+            let id = proj.mint_id("mk")
+            let t = if time_ms < 0 { 0i64 } else { time_ms }
+            let nm = if label.trim().is_empty() { "Marker" } else { label.trim() }
+            proj.markers.push(Marker { id: id, time_ms: t, label: nm.clone() })
+            "Added marker '$nm'"
+        }
+        .ToggleTranscriptWord(word_id) => {
+            let found = false
+            for i in 0..proj.transcript.len() {
+                if proj.transcript[i].id == word_id {
+                    proj.transcript[i].deleted = !proj.transcript[i].deleted
+                    found = true
+                }
+            }
+            if !found { fail EditError { code: "not_found", message: "Transcript word not found" } }
+            "Updated transcript cut"
+        }
+        .RemoveFillerWords => {
+            let count: u64 = 0
+            for i in 0..proj.transcript.len() {
+                if proj.transcript[i].is_filler && !proj.transcript[i].deleted {
+                    proj.transcript[i].deleted = true
+                    count += 1
+                }
+            }
+            "Cut $count filler words from transcript"
+        }
+    }
+}
+
+/// Undo/redo history stack storing immutable `Project` snapshots.
+pub struct History {
+    pub current: Project
+    pub undo_stack: Vec<Project> = []
+    pub redo_stack: Vec<Project> = []
+    pub max_steps: u64 = 64
+}
+
+pub fn History.new(move initial: Project) -> History {
+    History { current: move initial, undo_stack: [], redo_stack: [], max_steps: 64 }
+}
+
+pub fn History.can_undo(h: History) -> bool { !h.undo_stack.is_empty() }
+pub fn History.can_redo(h: History) -> bool { !h.redo_stack.is_empty() }
+
+/// Execute `cmd` on a candidate clone; only commit to undo stack if validation succeeds.
+pub fn History.commit(mut h: History, cmd: EditCommand) -> str fails { EditError } {
+    let next = h.current.clone()
+    let summary = apply_command(mut next, cmd)?
+    let prev = std.mem.replace(mut h.current, move next)
+    h.undo_stack.push(move prev)
+    if h.undo_stack.len() > h.max_steps {
+        let trimmed: Vec<Project> = []
+        for i in 1..h.undo_stack.len() {
+            trimmed.push(h.undo_stack[i].clone())
+        }
+        h.undo_stack = move trimmed
+    }
+    h.redo_stack.clear()
+    summary
+}
+
+pub fn History.undo(mut h: History) -> bool {
+    let prev: Option<Project> = try h.undo_stack.pop()
+    if prev is .Some(p) {
+        let cur = std.mem.replace(mut h.current, move p)
+        h.redo_stack.push(move cur)
+        return true
+    }
+    false
+}
+
+pub fn History.redo(mut h: History) -> bool {
+    let next: Option<Project> = try h.redo_stack.pop()
+    if next is .Some(p) {
+        let cur = std.mem.replace(mut h.current, move p)
+        h.undo_stack.push(move cur)
+        return true
+    }
+    false
+}

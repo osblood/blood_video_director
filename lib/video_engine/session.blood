@@ -1,0 +1,179 @@
+/// High-level Blood Video Director editing session: wraps `History`, playhead, selection, and file I/O.
+namespace video_engine
+
+pub struct Session {
+    pub history: video_doc.History
+    pub path: Option<str> = .None
+    pub dirty: bool = false
+    pub playhead_ms: i64 = 1500
+    pub selected_clip_id: Option<str> = .Some("c_v1")
+    pub zoom_px_per_sec: f64 = 64.0
+    pub playing: bool = false
+}
+
+pub fn Session.demo() -> Session {
+    Session {
+        history: video_doc.History.new(video_doc.Project.demo_project())
+        path: .None
+        dirty: false
+        playhead_ms: 1500
+        selected_clip_id: .Some("c_v1")
+        zoom_px_per_sec: 64.0
+        playing: false
+    }
+}
+
+pub fn Session.new_blank(title: str, preset: video_core.AspectPreset, fps: video_core.FrameRate) -> Session {
+    Session {
+        history: video_doc.History.new(video_doc.Project.new_blank(title, preset, fps))
+        path: .None
+        dirty: false
+        playhead_ms: 0
+        selected_clip_id: .None
+        zoom_px_per_sec: 64.0
+        playing: false
+    }
+}
+
+pub fn Session.from_file(path: str) -> Session needs { std.sys.Fs } fails { video_doc.EditError } {
+    let raw = std.sys.Fs.read_text(path) catch { _ => fail video_doc.EditError { code: "io", message: "Cannot read $path" } }
+    let proj = video_doc.Project.from_json(raw) catch { _ => fail video_doc.EditError { code: "parse", message: "Invalid .bvideo project JSON in $path" } }
+    let first_clip: Option<str> = if proj.clips.is_empty() { .None } else { .Some(proj.clips[0].id.clone()) }
+    Session {
+        history: video_doc.History.new(move proj)
+        path: .Some(path.clone())
+        dirty: false
+        playhead_ms: 0
+        selected_clip_id: first_clip
+        zoom_px_per_sec: 64.0
+        playing: false
+    }
+}
+
+pub fn Session.save_to_file(mut s: Session, path: str) needs { std.sys.Fs } fails { video_doc.EditError } {
+    let raw = s.history.current.to_json()
+    std.sys.write_text(path, raw) catch { _ => fail video_doc.EditError { code: "io", message: "Cannot write $path" } }
+    s.path = .Some(path.clone())
+    s.dirty = false
+}
+
+pub fn Session.apply(mut s: Session, cmd: video_doc.EditCommand) -> str fails { video_doc.EditError } {
+    let msg = s.history.commit(cmd)?
+    s.dirty = true
+    msg
+}
+
+pub fn Session.undo(mut s: Session) -> bool {
+    if s.history.undo() {
+        s.dirty = true
+        return true
+    }
+    false
+}
+
+pub fn Session.redo(mut s: Session) -> bool {
+    if s.history.redo() {
+        s.dirty = true
+        return true
+    }
+    false
+}
+
+pub fn Session.seek_ms(mut s: Session, ms: i64) {
+    let dur = s.history.current.duration_ms()
+    let max_t = if dur > 0 { dur } else { 10000i64 }
+    let clamped = std.num.clamp(ms, 0i64, max_t)
+    s.playhead_ms = if s.history.current.snapping {
+        s.history.current.video.fps.snap_ms(clamped)
+    } else {
+        clamped
+    }
+}
+
+pub fn Session.step_frames(mut s: Session, delta_frames: i64) {
+    let fps = s.history.current.video.fps
+    let cur_f = fps.frame_at_ms(s.playhead_ms)
+    let next_f = if cur_f + delta_frames < 0 { 0i64 } else { cur_f + delta_frames }
+    s.seek_ms(fps.time_of_frame(next_f).to_ms())
+}
+
+/// Jump playhead to the previous or next clip boundary across all tracks.
+pub fn Session.jump_cut(mut s: Session, forward: bool) {
+    let edges: Vec<i64> = [0]
+    for c in s.history.current.clips {
+        edges.push(c.start_ms)
+        edges.push(c.end_ms())
+    }
+    edges.sort()
+    if forward {
+        for e in edges {
+            if e > s.playhead_ms + 10 {
+                s.playhead_ms = e
+                return
+            }
+        }
+    } else {
+        let best: i64 = 0
+        for e in edges {
+            if e < s.playhead_ms - 10 { best = e }
+        }
+        s.playhead_ms = best
+    }
+}
+
+pub fn Session.selected_clip(s: Session) -> Option<video_doc.Clip> {
+    let .Some(cid) = s.selected_clip_id else { return .None }
+    if s.history.current.find_clip_idx(cid) is .Some(i) {
+        return .Some(s.history.current.clips[i].clone())
+    }
+    .None
+}
+
+/// Split the selected clip (or first video clip under the playhead) at `playhead_ms`.
+pub fn Session.split_at_playhead(mut s: Session) -> str fails { video_doc.EditError } {
+    if s.selected_clip() is .Some(c) {
+        if s.playhead_ms > c.start_ms + 100 && s.playhead_ms < c.end_ms() - 100 {
+            return s.apply(.SplitClip { clip_id: c.id.clone(), at_ms: s.playhead_ms })?
+        }
+    }
+    for c in s.history.current.clips {
+        if s.playhead_ms > c.start_ms + 100 && s.playhead_ms < c.end_ms() - 100 {
+            return s.apply(.SplitClip { clip_id: c.id.clone(), at_ms: s.playhead_ms })?
+        }
+    }
+    fail video_doc.EditError { code: "invalid", message: "No splittable clip under playhead" }
+}
+
+/// Render a software preview frame at the current playhead.
+pub fn Session.render_preview(s: Session, width: u32, height: u32) -> video_render.FrameRGBA {
+    video_render.render_frame(s.history.current, s.playhead_ms, width, height)
+}
+
+/// Import an SRT string onto the first caption track (creating one if needed).
+pub fn Session.import_srt(mut s: Session, srt_text: str) -> u64 fails { video_doc.EditError } {
+    let cues = video_effects.parse_srt(srt_text)
+    let track_id = ""
+    for t in s.history.current.tracks {
+        if t.kind == .Caption {
+            track_id = t.id.clone()
+            break
+        }
+    }
+    if track_id.is_empty() {
+        let _ = s.apply(.AddTrack { name: "C1 Captions", kind: .Caption })?
+        track_id = s.history.current.tracks[s.history.current.tracks.len() - 1].id.clone()
+    }
+    let added: u64 = 0
+    for cue in cues {
+        let dur = if cue.end_ms > cue.start_ms { cue.end_ms - cue.start_ms } else { 1500i64 }
+        let _ = s.apply(.AddCaptionClip {
+            track_id: track_id.clone()
+            start_ms: cue.start_ms
+            duration_ms: dur
+            text: cue.text.clone()
+            style: .Karaoke
+        })?
+        added += 1
+    }
+    added
+}

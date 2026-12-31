@@ -1,0 +1,40 @@
+/// Unit tests for `video_effects`.
+namespace video_effects
+
+test "catalogue has all five kinds and builds ffmpeg chains" {
+    assert builtin_catalogue().len() >= 20
+    assert catalogue_by_kind(.Filter).len() >= 5
+    assert catalogue_by_kind(.Transition).len() >= 4
+    assert catalogue_by_kind(.AudioEffect).len() >= 4
+
+    let vfx: Vec<AppliedEffect> = [AppliedEffect { id: "concat.mono", enabled: true, intensity: 1.0 }]
+    let vf = build_ffmpeg_vf(
+        video_core.ColorGrade { exposure: 0.4, contrast: 1.1, saturation: 1.2 },
+        vfx.view_of(),
+    )
+    assert vf.contains("eq=brightness=")
+    assert vf.contains("hue=s=0")
+
+    let afx: Vec<AppliedEffect> = [AppliedEffect { id: "concat.audio.voice_enhance", enabled: true, intensity: 0.8 }]
+    let af = build_ffmpeg_af(
+        1.2,
+        false,
+        afx.view_of(),
+    )
+    assert af.contains("volume=1.2")
+    assert af.contains("loudnorm")
+}
+
+test "srt encode and parse round-trip" {
+    let cues: Vec<SrtCue> = [
+        SrtCue { index: 1, start_ms: 0, end_ms: 2100, text: "Welcome to Blood Video Director" },
+        SrtCue { index: 2, start_ms: 2200, end_ms: 4800, text: "Edit video like a document." },
+    ]
+    let srt = encode_srt(cues.view_of())
+    assert srt.contains("00:00:00,000 --> 00:00:02,100")
+    let parsed = parse_srt(srt)
+    assert parsed.len() == 2
+    assert parsed[0].text == "Welcome to Blood Video Director"
+    assert parsed[1].start_ms == 2200
+    assert parsed[1].end_ms == 4800
+}

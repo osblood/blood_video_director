@@ -1,0 +1,19 @@
+/// Unit tests for `video_media`.
+namespace video_media
+
+test "ffmpeg export args compile cleanly for demo project" {
+    let proj = video_doc.Project.demo_project()
+    let settings = video_doc.ExportSettings {
+        output_path: "out_4k.mp4"
+        width: 3840
+        height: 2160
+        fps: 60
+        codec: .Hevc
+        crf: 18
+    }
+    let args = build_ffmpeg_export_args(proj, settings)
+    let joined = std.text.join(args, " ")
+    assert joined.contains("libx265")
+    assert joined.contains("3840:2160")
+    assert joined.contains("out_4k.mp4")
+}

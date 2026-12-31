@@ -1,0 +1,52 @@
+/// Unit tests for the headless `video_server` OSchema RPC domains.
+namespace video_server
+
+priv fn admin_caller() -> rpcbin.SessionInfo {
+    rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, box: true, admin: true, user_key: .Some("test-admin"), ends_at: rpcbin.Time { secs: 0 } }
+}
+
+priv fn run_rpc_suite(mu: std.sync.Mutex<WorkspaceState>) needs { std.sys.Fs } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(admin_caller()), VideoStore.Memory(mu) } {
+        provide { video_server.system.SystemApi.Live, video_server.project.ProjectApi.Live, video_server.timeline.TimelineApi.Live } {
+            let alive = video_server.system.SystemApi.ping()?
+            assert alive
+
+            let info = video_server.project.ProjectApi.project_create(video_server.project.ProjectCreate {
+                title: "Test Cut"
+                preset: "16:9"
+                demo: true
+            })?
+            assert info.clip_count == 8
+            assert info.duration_ms == 14000
+
+            let ack = video_server.timeline.TimelineApi.clip_split(video_server.timeline.ClipSplit {
+                project_id: info.project_id.clone()
+                clip_id: "c_v1"
+                at_ms: 2500
+            })?
+            assert ack.clip_count == 9
+
+            let filler_ack = video_server.timeline.TimelineApi.transcript_cut_fillers(info.project_id)?
+            assert filler_ack.summary.contains("2 filler words")
+
+            let srt = video_server.timeline.TimelineApi.captions_export_srt(info.project_id)?
+            assert srt.contains("Cut your video")
+
+            let health = video_server.system.SystemApi.health()?
+            assert health.open_projects == 1
+            assert health.catalogue_effects >= 20
+        }
+    }
+}
+
+test "project, timeline, and system rpc workflow in memory" {
+    let mu: std.sync.Mutex<WorkspaceState> = std.sync.Mutex.new(WorkspaceState.new())
+    provide { std.sys.MemFs } {
+        let ok = match (try run_rpc_suite(mu)) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        assert ok
+    }
+    let _ = std.sync.Mutex.into_inner(move mu)
+}

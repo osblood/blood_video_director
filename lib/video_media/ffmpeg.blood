@@ -1,0 +1,157 @@
+/// FFmpeg / ffprobe integration and deterministic export pipeline compiler.
+namespace video_media
+
+@derive(std.Json)
+pub struct ProbeInfo {
+    pub path: str = ""
+    pub format_name: str = "mp4"
+    pub duration_ms: i64 = 5000
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps_num: u32 = 30
+    pub fps_den: u32 = 1
+    pub has_video: bool = true
+    pub has_audio: bool = true
+    pub codec: str = "h264"
+}
+
+@derive(std.Json)
+pub struct ExportResult {
+    pub ok: bool = false
+    pub output_path: str = ""
+    pub ffmpeg_args: Vec<str> = []
+    pub message: str = ""
+}
+
+pub struct MediaError {
+    pub message: str
+}
+
+/// Build the full FFmpeg argument vector to export `proj` with `settings`.
+/// Works cleanly for both real media clips and synthetic/demo timelines.
+pub fn build_ffmpeg_export_args(proj: video_doc.Project, settings: video_doc.ExportSettings) -> Vec<str> {
+    let args: Vec<str> = ["-y"]
+    let dur_s = (if proj.duration_ms() > 0 { proj.duration_ms() } else { 3000i64 }).to_f64() / 1000.0
+
+    // Collect real video inputs if present; otherwise synthesize a color testsrc matching project duration
+    let video_clips: Vec<video_doc.Clip> = []
+    for c in proj.clips {
+        if c.kind == .Video || c.kind == .Image {
+            video_clips.push(c.clone())
+        }
+    }
+
+    if video_clips.is_empty() {
+        args.push("-f")
+        args.push("lavfi")
+        args.push("-i")
+        args.push("color=c=0x0B0D12:s=${settings.width}x${settings.height}:r=${settings.fps}:d=$dur_s")
+    } else {
+        let primary = video_clips[0]
+        let input_path = ""
+        if proj.find_asset_idx(primary.asset_id) is .Some(ai) {
+            input_path = proj.assets[ai].path.clone()
+        }
+        if input_path.is_empty() {
+            args.push("-f")
+            args.push("lavfi")
+            args.push("-i")
+            args.push("color=c=0x162033:s=${settings.width}x${settings.height}:r=${settings.fps}:d=$dur_s")
+        } else {
+            args.push("-i")
+            args.push(input_path)
+            let vf = video_effects.build_ffmpeg_vf(primary.grade, primary.effects.view_of())
+            let scale = "scale=${settings.width}:${settings.height}:force_original_aspect_ratio=decrease,pad=${settings.width}:${settings.height}:(ow-iw)/2:(oh-ih)/2"
+            let full_vf = if vf.is_empty() { scale } else { "$scale,$vf" }
+            args.push("-vf")
+            args.push(full_vf)
+        }
+    }
+
+    args.push("-c:v")
+    args.push(settings.codec.ffmpeg_vcodec())
+    if settings.codec != .ProRes {
+        args.push("-crf")
+        args.push("${settings.crf}")
+        args.push("-pix_fmt")
+        args.push("yuv420p")
+    }
+    args.push("-r")
+    args.push("${settings.fps}")
+    args.push("-c:a")
+    args.push("aac")
+    args.push("-b:a")
+    args.push("${settings.audio_bitrate_kbps}k")
+    args.push("-movflags")
+    args.push("+faststart")
+    args.push(settings.output_path.clone())
+    args
+}
+
+/// Probe a media file on disk using `ffprobe` (if installed).
+pub fn probe_file_live(path: str) -> ProbeInfo needs { std.sys.Process } fails { MediaError } {
+    let cmd = std.sys.command("ffprobe")
+    cmd.args.push("-v")
+    cmd.args.push("error")
+    cmd.args.push("-select_streams")
+    cmd.args.push("v:0")
+    cmd.args.push("-show_entries")
+    cmd.args.push("stream=width,height,r_frame_rate,codec_name:format=duration,format_name")
+    cmd.args.push("-of")
+    cmd.args.push("default=noprint_wrappers=1")
+    cmd.args.push(path.clone())
+    let out = std.sys.Process.run(cmd) catch { _ => fail MediaError { message: "ffprobe failed for $path" } }
+    let text = out.stdout.clone()
+    let info = ProbeInfo { path: path.clone() }
+    for line in text.split("\n") {
+        let kv = line.split("=")
+        if kv.len() != 2 { continue }
+        let k = kv[0].trim()
+        let v = kv[1].trim()
+        if k == "width" { info.width = (std.num.parse_u64(v) ?? 1920).to_u32() }
+        else if k == "height" { info.height = (std.num.parse_u64(v) ?? 1080).to_u32() }
+        else if k == "codec_name" { info.codec = v.clone() }
+        else if k == "format_name" { info.format_name = v.clone() }
+        else if k == "duration" {
+            let secs = std.num.parse_f64(v) catch { _ => 5.0 }
+            info.duration_ms = (secs * 1000.0).to_i64()
+        } else if k == "r_frame_rate" {
+            if video_core.Rational.parse(v) is .Some(r) {
+                info.fps_num = r.num.to_u32()
+                info.fps_den = r.den.to_u32()
+            }
+        }
+    }
+    info
+}
+
+/// Run an FFmpeg export command on disk (or return the planned command on dry-run).
+pub fn run_export_live(proj: video_doc.Project, settings: video_doc.ExportSettings, dry_run: bool) -> ExportResult needs { std.sys.Process } {
+    let args = build_ffmpeg_export_args(proj, settings)
+    if dry_run {
+        return ExportResult {
+            ok: true
+            output_path: settings.output_path.clone()
+            ffmpeg_args: args
+            message: "Planned FFmpeg export to ${settings.output_path}"
+        }
+    }
+    let cmd = std.sys.command("ffmpeg")
+    for a in args { cmd.args.push(a.clone()) }
+    let res_opt: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if res_opt is .Some(_) {
+        ExportResult {
+            ok: true
+            output_path: settings.output_path.clone()
+            ffmpeg_args: args
+            message: "Exported ${settings.output_path} (${settings.width}x${settings.height} @ ${settings.fps}fps)"
+        }
+    } else {
+        ExportResult {
+            ok: false
+            output_path: settings.output_path.clone()
+            ffmpeg_args: args
+            message: "FFmpeg export failed (check that input media files exist on disk)"
+        }
+    }
+}

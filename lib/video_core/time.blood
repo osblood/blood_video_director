@@ -1,0 +1,223 @@
+/// Exact rational time, ticks, frame rates, and SMPTE timecodes (ported from `concat-core`).
+namespace video_core
+
+/// Ticks per second: 705,600,000 = 2^9 * 3^2 * 5^5 * 7^2.
+/// Divisible evenly by 24, 25, 30, 48, 50, 60, 120, 44100, 48000, and 96000.
+pub const TICKS_PER_SEC: i64 = 705600000
+
+/// Greatest common divisor of two non-negative integers.
+pub fn gcd_u64(a0: u64, b0: u64) -> u64 {
+    let a: u64 = a0
+    let b: u64 = b0
+    while b != 0 {
+        let t = a % b
+        a = b
+        b = t
+    }
+    if a == 0 { 1 } else { a }
+}
+
+priv fn abs_i64(x: i64) -> u64 {
+    if x < 0 { (0i64 - x).to_u64() } else { x.to_u64() }
+}
+
+/// An exact rational number in lowest terms with a positive denominator.
+/// Used throughout Blood Video Director for frame-accurate seconds and rates.
+@derive(Copy, Eq, std.Json)
+pub struct Rational {
+    pub num: i64 = 0
+    pub den: i64 = 1
+}
+
+pub fn Rational.zero() -> Rational {
+    Rational { num: 0, den: 1 }
+}
+
+pub fn Rational.one() -> Rational {
+    Rational { num: 1, den: 1 }
+}
+
+pub fn Rational.from_int(v: i64) -> Rational {
+    Rational { num: v, den: 1 }
+}
+
+pub fn Rational.from_ms(ms: i64) -> Rational {
+    Rational.new(ms, 1000)
+}
+
+/// Construct `num / den` reduced to lowest terms with `den > 0`.
+/// If `den == 0`, returns `0/1` safely.
+pub fn Rational.new(num0: i64, den0: i64) -> Rational {
+    if den0 == 0 { return Rational { num: 0, den: 1 } }
+    let num: i64 = if den0 < 0 { 0i64 - num0 } else { num0 }
+    let den: i64 = if den0 < 0 { 0i64 - den0 } else { den0 }
+    if num == 0 { return Rational { num: 0, den: 1 } }
+    let g = gcd_u64(abs_i64(num), abs_i64(den)).to_i64()
+    Rational { num: num / g, den: den / g }
+}
+
+pub fn Rational.add(r: Rational, rhs: Rational) -> Rational {
+    let n = r.num * rhs.den + rhs.num * r.den
+    let d = r.den * rhs.den
+    Rational.new(n, d)
+}
+
+pub fn Rational.sub(r: Rational, rhs: Rational) -> Rational {
+    let n = r.num * rhs.den - rhs.num * r.den
+    let d = r.den * rhs.den
+    Rational.new(n, d)
+}
+
+pub fn Rational.mul(r: Rational, rhs: Rational) -> Rational {
+    Rational.new(r.num * rhs.num, r.den * rhs.den)
+}
+
+pub fn Rational.div(r: Rational, rhs: Rational) -> Rational {
+    if rhs.num == 0 { return Rational.zero() }
+    Rational.new(r.num * rhs.den, r.den * rhs.num)
+}
+
+pub fn Rational.to_f64(r: Rational) -> f64 {
+    if r.den == 0 { return 0.0 }
+    r.num.to_f64() / r.den.to_f64()
+}
+
+pub fn Rational.to_ms(r: Rational) -> i64 {
+    if r.den == 0 { return 0 }
+    (r.num * 1000) / r.den
+}
+
+pub fn Rational.to_ticks(r: Rational) -> i64 {
+    if r.den == 0 { return 0 }
+    (r.num * TICKS_PER_SEC) / r.den
+}
+
+pub fn Rational.cmp_r(r: Rational, rhs: Rational) -> Ordering {
+    let lhs_v = r.num * rhs.den
+    let rhs_v = rhs.num * r.den
+    lhs_v.cmp(rhs_v)
+}
+
+pub fn Rational.format(r: Rational) -> str {
+    if r.den == 1 { return "${r.num}" }
+    "${r.num}/${r.den}"
+}
+
+/// Parse `"num/den"`, decimal `"1.5"`, or integer `"30"`.
+pub fn Rational.parse(raw: str) -> Option<Rational> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    let slash = s.split("/")
+    if slash.len() == 2 {
+        let n = std.num.parse_i64(slash[0].trim()) catch { _ => return .None }
+        let d = std.num.parse_i64(slash[1].trim()) catch { _ => return .None }
+        if d == 0 { return .None }
+        return .Some(Rational.new(n, d))
+    }
+    let dot = s.split(".")
+    if dot.len() == 2 {
+        let neg = s.starts_with("-")
+        let whole = std.num.parse_i64(dot[0].trim()) catch { _ => return .None }
+        let frac_s = dot[1].trim()
+        if frac_s.is_empty() { return .None }
+        let frac = std.num.parse_i64(frac_s) catch { _ => return .None }
+        let den: i64 = 1
+        for _ in 0..frac_s.len() { den *= 10 }
+        let n = if neg { whole * den - frac } else { whole * den + frac }
+        return .Some(Rational.new(n, den))
+    }
+    let n = std.num.parse_i64(s) catch { _ => return .None }
+    .Some(Rational.from_int(n))
+}
+
+/// Standard video frame rate (exact rational frames per second).
+@derive(Copy, Eq, std.Json)
+pub struct FrameRate {
+    pub num: u32 = 30
+    pub den: u32 = 1
+}
+
+pub fn FrameRate.fps_24() -> FrameRate { FrameRate { num: 24, den: 1 } }
+pub fn FrameRate.fps_25() -> FrameRate { FrameRate { num: 25, den: 1 } }
+pub fn FrameRate.fps_30() -> FrameRate { FrameRate { num: 30, den: 1 } }
+pub fn FrameRate.fps_60() -> FrameRate { FrameRate { num: 60, den: 1 } }
+pub fn FrameRate.ntsc_24() -> FrameRate { FrameRate { num: 24000, den: 1001 } }
+pub fn FrameRate.ntsc_30() -> FrameRate { FrameRate { num: 30000, den: 1001 } }
+pub fn FrameRate.ntsc_60() -> FrameRate { FrameRate { num: 60000, den: 1001 } }
+
+pub fn FrameRate.as_f64(fr: FrameRate) -> f64 {
+    if fr.den == 0 { return 30.0 }
+    fr.num.to_f64() / fr.den.to_f64()
+}
+
+/// Exact timestamp in seconds for frame index `frame`.
+pub fn FrameRate.time_of_frame(fr: FrameRate, frame: i64) -> Rational {
+    Rational.new(frame * fr.den.to_i64(), fr.num.to_i64())
+}
+
+/// Frame index corresponding to `seconds` (rounded down to frame boundary).
+pub fn FrameRate.frame_at_ms(fr: FrameRate, ms: i64) -> i64 {
+    if fr.den == 0 || ms <= 0 { return 0 }
+    (ms * fr.num.to_i64()) / (1000i64 * fr.den.to_i64())
+}
+
+/// Snap a millisecond timestamp onto the nearest frame boundary.
+pub fn FrameRate.snap_ms(fr: FrameRate, ms: i64) -> i64 {
+    let f = fr.frame_at_ms(ms)
+    fr.time_of_frame(f).to_ms()
+}
+
+pub fn FrameRate.label(fr: FrameRate) -> str {
+    if fr.den == 1 { return "${fr.num} fps" }
+    if fr.num == 24000 && fr.den == 1001 { return "23.976 fps" }
+    if fr.num == 30000 && fr.den == 1001 { return "29.97 fps" }
+    if fr.num == 60000 && fr.den == 1001 { return "59.94 fps" }
+    "${fr.num}/${fr.den} fps"
+}
+
+priv fn pad2(n: i64) -> str {
+    let v = if n < 0 { 0i64 } else { n }
+    if v < 10 { "0$v" } else { "$v" }
+}
+
+priv fn pad3(n: i64) -> str {
+    let v = if n < 0 { 0i64 } else { n }
+    if v < 10 { "00$v" } else if v < 100 { "0$v" } else { "$v" }
+}
+
+/// Format milliseconds as SMPTE timecode `HH:MM:SS:FF`.
+pub fn format_timecode(ms: i64, fps: FrameRate) -> str {
+    let clamped = if ms < 0 { 0i64 } else { ms }
+    let total_secs = clamped / 1000
+    let rem_ms = clamped % 1000
+    let hours = total_secs / 3600
+    let mins = (total_secs % 3600) / 60
+    let secs = total_secs % 60
+    let frame = (rem_ms * fps.num.to_i64()) / (1000i64 * (if fps.den == 0 { 1i64 } else { fps.den.to_i64() }))
+    "${pad2(hours)}:${pad2(mins)}:${pad2(secs)}:${pad2(frame)}"
+}
+
+/// Format milliseconds as SRT subtitle timestamp `HH:MM:SS,mmm`.
+pub fn format_srt_time(ms: i64) -> str {
+    let clamped = if ms < 0 { 0i64 } else { ms }
+    let total_secs = clamped / 1000
+    let rem_ms = clamped % 1000
+    let hours = total_secs / 3600
+    let mins = (total_secs % 3600) / 60
+    let secs = total_secs % 60
+    "${pad2(hours)}:${pad2(mins)}:${pad2(secs)},${pad3(rem_ms)}"
+}
+
+/// Parse an SRT timestamp `HH:MM:SS,mmm` (or `.mmm`) to milliseconds.
+pub fn parse_srt_time(raw: str) -> Option<i64> {
+    let s = raw.trim().replace(".", ",")
+    let parts = s.split(",")
+    if parts.len() != 2 { return .None }
+    let hms = parts[0].split(":")
+    if hms.len() != 3 { return .None }
+    let h = std.num.parse_i64(hms[0].trim()) catch { _ => return .None }
+    let m = std.num.parse_i64(hms[1].trim()) catch { _ => return .None }
+    let sec = std.num.parse_i64(hms[2].trim()) catch { _ => return .None }
+    let ms = std.num.parse_i64(parts[1].trim()) catch { _ => return .None }
+    .Some((((h * 60 + m) * 60 + sec) * 1000) + ms)
+}

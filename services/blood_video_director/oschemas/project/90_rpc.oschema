@@ -1,0 +1,51 @@
+# blood_video_director.project — project lifecycle RPCs
+
+Failed = {
+  code: str
+  message: str
+}
+
+ProjectCreate = {
+  title: str
+  preset: str
+  demo: bool
+}
+
+ProjectSave = {
+  project_id: str
+  path: str
+}
+
+ProjectUndo = {
+  project_id: str
+  redo: bool
+}
+
+ProjectInfo = {
+  project_id: str
+  title: str
+  path: str
+  width: u32
+  height: u32
+  fps_label: str
+  duration_ms: i64
+  track_count: u64
+  clip_count: u64
+  dirty: bool
+  can_undo: bool
+  can_redo: bool
+}
+
+service ProjectService {
+  version: "0.1.0"
+  description: "Create, open, inspect, undo/redo, save, and close video editing projects."
+  auth: enforced
+
+  project_create(request: ProjectCreate) -> ProjectInfo error: Failed @auth("video.project") # create a blank or demo video project in memory
+  project_open(path: str)                -> ProjectInfo error: Failed @auth("video.project") # open a .bvideo project file
+  project_list()                         -> [ProjectInfo]             @auth("video.project") @readonly # list all open projects
+  project_info(project_id: str)          -> ProjectInfo error: Failed @auth("video.project") @readonly # inspect project geometry, duration, and history
+  project_save(request: ProjectSave)     -> ProjectInfo error: Failed @auth("video.project") # save project to disk as .bvideo JSON
+  project_undo(request: ProjectUndo)     -> ProjectInfo error: Failed @auth("video.project") # undo or redo one edit step
+  project_close(project_id: str)         -> bool        error: Failed @auth("video.project") # close an open project session
+}

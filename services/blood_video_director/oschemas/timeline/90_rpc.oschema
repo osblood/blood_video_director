@@ -1,0 +1,75 @@
+# blood_video_director.timeline — clips, tracks, titles, captions, effects, and transcript edits
+
+Failed = {
+  code: str
+  message: str
+}
+
+ClipInfo = {
+  id: str
+  track_id: str
+  name: str
+  kind: str
+  start_ms: i64
+  duration_ms: i64
+  speed: f64
+  text: str
+  transition_in: str
+  effect_count: u64
+}
+
+TitleAdd = {
+  project_id: str
+  track_id: str
+  start_ms: i64
+  duration_ms: i64
+  text: str
+}
+
+CaptionAdd = {
+  project_id: str
+  track_id: str
+  start_ms: i64
+  duration_ms: i64
+  text: str
+}
+
+ClipSplit = {
+  project_id: str
+  clip_id: str
+  at_ms: i64
+}
+
+ClipDelete = {
+  project_id: str
+  clip_id: str
+  ripple: bool
+}
+
+ClipEffectAdd = {
+  project_id: str
+  clip_id: str
+  effect_id: str
+  intensity: f64
+}
+
+EditAck = {
+  summary: str
+  clip_count: u64
+  duration_ms: i64
+}
+
+service TimelineService {
+  version: "0.1.0"
+  description: "Inspect and edit timeline clips, titles, captions, effects, and transcript filler cuts."
+  auth: enforced
+
+  timeline_clips(project_id: str)        -> [ClipInfo] error: Failed @auth("video.timeline") @readonly # list clips on the timeline
+  title_add(request: TitleAdd)           -> EditAck    error: Failed @auth("video.timeline") # add a title overlay clip
+  caption_add(request: CaptionAdd)       -> EditAck    error: Failed @auth("video.timeline") # add a caption clip
+  clip_split(request: ClipSplit)         -> EditAck    error: Failed @auth("video.timeline") # split a clip at a millisecond timestamp
+  clip_delete(request: ClipDelete)       -> EditAck    error: Failed @auth("video.timeline") # delete or ripple-delete a clip
+  effect_apply(request: ClipEffectAdd)   -> EditAck    error: Failed @auth("video.timeline") # apply a built-in filter, effect, or audio FX to a clip
+  transcript_cut_fillers(project_id: str)-> EditAck    error: Failed @auth("video.timeline") # remove filler words from the transcript
+  captions_export_srt(project_id: str)   -> str        error: Failed @auth("video.timeline") @readonly # export caption track as SubRip .srt
+}

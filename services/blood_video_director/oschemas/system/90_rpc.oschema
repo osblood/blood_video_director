@@ -1,0 +1,18 @@
+# blood_video_director.system — service liveness and health
+
+Health = {
+  service: str
+  version: str
+  open_projects: u64
+  total_clips: u64
+  catalogue_effects: u64
+}
+
+service SystemService {
+  version: "0.1.0"
+  description: "Health and status checks for the headless Blood Video Director RPC service."
+  auth: enforced
+
+  ping()   -> bool   @auth("video.system") @readonly # returns true when the service responds
+  health() -> Health @auth("video.system") @readonly # service version and open project statistics
+}

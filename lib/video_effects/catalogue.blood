@@ -1,0 +1,154 @@
+/// Built-in video effects, filters, transitions, audio effects, animations, and FFmpeg chain compiler.
+namespace video_effects
+
+@derive(Copy, Eq, std.Json)
+pub enum EffectKind {
+    Filter
+    Effect
+    Transition
+    AudioEffect
+    Animation
+}
+
+pub fn EffectKind.label(k: EffectKind) -> str {
+    match k {
+        .Filter => "Filter"
+        .Effect => "Effect"
+        .Transition => "Transition"
+        .AudioEffect => "Audio FX"
+        .Animation => "Animation"
+    }
+}
+
+@derive(std.Json)
+pub struct EffectDef {
+    pub id: str = ""
+    pub name: str = ""
+    pub category: str = ""
+    pub kind: EffectKind = .Filter
+    pub description: str = ""
+    pub default_intensity: f64 = 1.0
+    pub ffmpeg_expr: str = ""
+}
+
+@derive(std.Json)
+pub struct AppliedEffect {
+    pub id: str = ""
+    pub enabled: bool = true
+    pub intensity: f64 = 1.0
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum CaptionStyle {
+    Classic
+    Karaoke
+    Highlight
+    Pop
+    CinemaSubtitle
+    NeonBox
+}
+
+pub fn CaptionStyle.label(s: CaptionStyle) -> str {
+    match s {
+        .Classic => "Classic"
+        .Karaoke => "Karaoke"
+        .Highlight => "Highlight"
+        .Pop => "Pop"
+        .CinemaSubtitle => "Cinema"
+        .NeonBox => "Neon Box"
+    }
+}
+
+/// Complete built-in catalogue of Concat-inspired filters, effects, transitions, audio FX, and animations.
+pub fn builtin_catalogue() -> Vec<EffectDef> {
+    let out: Vec<EffectDef> = []
+    // Color & Film Filters
+    out.push(EffectDef { id: "concat.cinematic", name: "Cinematic Teal & Orange", category: "Color", kind: .Filter, description: "Warm highlights and cool shadows for a theatrical film look.", default_intensity: 0.8, ffmpeg_expr: "eq=contrast=1.12:saturation=1.15" })
+    out.push(EffectDef { id: "concat.mono", name: "Noir Monochrome", category: "Mono", kind: .Filter, description: "High-contrast silver-gelatin black and white.", default_intensity: 1.0, ffmpeg_expr: "hue=s=0,eq=contrast=1.18" })
+    out.push(EffectDef { id: "concat.vintage", name: "Retro 16mm Film", category: "Film", kind: .Filter, description: "Warm faded shadows, lifted blacks, and subtle vintage tint.", default_intensity: 0.75, ffmpeg_expr: "curves=vintage" })
+    out.push(EffectDef { id: "concat.vivid", name: "Vivid Pop", category: "Color", kind: .Filter, description: "Punchy saturation and crisp micro-contrast for shorts.", default_intensity: 0.85, ffmpeg_expr: "eq=saturation=1.35:contrast=1.08" })
+    out.push(EffectDef { id: "concat.warm_gold", name: "Golden Hour", category: "Color", kind: .Filter, description: "Sunset warmth and soft golden highlights.", default_intensity: 0.7, ffmpeg_expr: "colorbalance=rs=0.12:gs=0.04:bs=-0.10" })
+    out.push(EffectDef { id: "concat.cool_arctic", name: "Arctic Blue", category: "Color", kind: .Filter, description: "Crisp cool blue tones for tech and winter footage.", default_intensity: 0.7, ffmpeg_expr: "colorbalance=rs=-0.08:bs=0.14" })
+
+    // Visual Effects
+    out.push(EffectDef { id: "concat.blur", name: "Gaussian Blur", category: "Blur", kind: .Effect, description: "Smooth optical blur for backgrounds and focus pulls.", default_intensity: 0.5, ffmpeg_expr: "gblur=sigma=6" })
+    out.push(EffectDef { id: "concat.sharpen", name: "Crisp Sharpen", category: "Detail", kind: .Effect, description: "Unsharp mask to restore clarity on soft footage.", default_intensity: 0.6, ffmpeg_expr: "unsharp=5:5:1.0:5:5:0.0" })
+    out.push(EffectDef { id: "concat.vignette", name: "Lens Vignette", category: "Lens", kind: .Effect, description: "Natural dark falloff around frame edges.", default_intensity: 0.55, ffmpeg_expr: "vignette=PI/4" })
+    out.push(EffectDef { id: "concat.glitch", name: "RGB Glitch", category: "Stylize", kind: .Effect, description: "Chromatic channel offset and digital scanline distortion.", default_intensity: 0.65, ffmpeg_expr: "rgbashift=rh=-4:bh=4" })
+    out.push(EffectDef { id: "concat.film_grain", name: "35mm Film Grain", category: "Film", kind: .Effect, description: "Organic analog film grain texture.", default_intensity: 0.4, ffmpeg_expr: "noise=alls=14:allf=t+u" })
+    out.push(EffectDef { id: "concat.chroma_key", name: "Green Screen Key", category: "Keying", kind: .Effect, description: "Remove green screen background cleanly.", default_intensity: 0.8, ffmpeg_expr: "chromakey=0x00ff00:0.18:0.08" })
+
+    // Transitions
+    out.push(EffectDef { id: "concat.trans.dissolve", name: "Cross Dissolve", category: "Dissolve", kind: .Transition, description: "Smooth opacity crossfade between adjacent clips.", default_intensity: 1.0, ffmpeg_expr: "xfade=transition=fade" })
+    out.push(EffectDef { id: "concat.trans.dip_black", name: "Dip to Black", category: "Dissolve", kind: .Transition, description: "Fade out to black and fade into the incoming clip.", default_intensity: 1.0, ffmpeg_expr: "xfade=transition=fadeblack" })
+    out.push(EffectDef { id: "concat.trans.wipe_left", name: "Wipe Left", category: "Wipe", kind: .Transition, description: "Clean directional wipe from right to left.", default_intensity: 1.0, ffmpeg_expr: "xfade=transition=wipeleft" })
+    out.push(EffectDef { id: "concat.trans.slide_left", name: "Slide Push", category: "Slide", kind: .Transition, description: "Incoming clip pushes outgoing clip off frame.", default_intensity: 1.0, ffmpeg_expr: "xfade=transition=slideleft" })
+    out.push(EffectDef { id: "concat.trans.zoom", name: "Zoom Blur Cut", category: "Motion", kind: .Transition, description: "Energetic zoom transition for short-form edits.", default_intensity: 1.0, ffmpeg_expr: "xfade=transition=smoothleft" })
+
+    // Audio Effects
+    out.push(EffectDef { id: "concat.audio.voice_enhance", name: "Voice Enhance", category: "Voice", kind: .AudioEffect, description: "High-pass cleanup, presence EQ boost, and broadcast loudness.", default_intensity: 0.85, ffmpeg_expr: "highpass=f=80,equalizer=f=3000:width_type=o:width=1.5:g=3,loudnorm" })
+    out.push(EffectDef { id: "concat.audio.denoise", name: "Noise Reduction", category: "Cleanup", kind: .AudioEffect, description: "Suppress steady room hum and microphone hiss.", default_intensity: 0.7, ffmpeg_expr: "afftdn=nf=-25" })
+    out.push(EffectDef { id: "concat.audio.telephone", name: "Telephone Voice", category: "Creative", kind: .AudioEffect, description: "Band-pass 300Hz-3.4kHz retro handset sound.", default_intensity: 1.0, ffmpeg_expr: "highpass=f=300,lowpass=f=3400" })
+    out.push(EffectDef { id: "concat.audio.echo", name: "Studio Echo", category: "Creative", kind: .AudioEffect, description: "Warm spatial delay echo.", default_intensity: 0.5, ffmpeg_expr: "aecho=0.8:0.88:60:0.4" })
+    out.push(EffectDef { id: "concat.audio.normalize", name: "Loudness Normalize", category: "Mastering", kind: .AudioEffect, description: "EBU R128 loudness normalization (-14 LUFS).", default_intensity: 1.0, ffmpeg_expr: "loudnorm=I=-14:TP=-1.5:LRA=11" })
+
+    // Clip Animations
+    out.push(EffectDef { id: "concat.anim.fade_in", name: "Fade In", category: "In", kind: .Animation, description: "Smooth opacity fade-in at clip start.", default_intensity: 1.0, ffmpeg_expr: "fade=t=in:st=0:d=0.4" })
+    out.push(EffectDef { id: "concat.anim.zoom_in", name: "Ken Burns Zoom", category: "Loop", kind: .Animation, description: "Subtle slow push-in across clip duration.", default_intensity: 0.6, ffmpeg_expr: "zoompan=z='min(zoom+0.0005,1.12)':d=1" })
+    out.push(EffectDef { id: "concat.anim.pop_in", name: "Pop In", category: "In", kind: .Animation, description: "Snappy spring scale-in for titles and stickers.", default_intensity: 1.0, ffmpeg_expr: "fade=t=in:st=0:d=0.2" })
+    out
+}
+
+pub fn find_effect(id: str) -> Option<EffectDef> {
+    for e in builtin_catalogue() {
+        if e.id == id { return .Some(e.clone()) }
+    }
+    .None
+}
+
+pub fn catalogue_by_kind(kind: EffectKind) -> Vec<EffectDef> {
+    let out: Vec<EffectDef> = []
+    for e in builtin_catalogue() {
+        if e.kind == kind { out.push(e.clone()) }
+    }
+    out
+}
+
+/// Compile a clip's enabled video effects + color grade into an FFmpeg `-vf` chain string.
+pub fn build_ffmpeg_vf(grade: video_core.ColorGrade, effects: [AppliedEffect]) -> str {
+    let parts: Vec<str> = []
+    if !grade.is_neutral() {
+        let br = grade.exposure * 0.25
+        parts.push("eq=brightness=$br:contrast=${grade.contrast}:saturation=${grade.saturation}")
+        if grade.vignette > 0.01 {
+            parts.push("vignette=PI/4")
+        }
+    }
+    for ae in effects {
+        if !ae.enabled { continue }
+        if find_effect(ae.id) is .Some(def) {
+            if (def.kind == .Filter || def.kind == .Effect || def.kind == .Animation) && !def.ffmpeg_expr.is_empty() {
+                parts.push(def.ffmpeg_expr.clone())
+            }
+        }
+    }
+    std.text.join(parts, ",")
+}
+
+/// Compile a clip's enabled audio effects + volume into an FFmpeg `-af` chain string.
+pub fn build_ffmpeg_af(volume: f64, muted: bool, effects: [AppliedEffect]) -> str {
+    if muted { return "volume=0" }
+    let parts: Vec<str> = []
+    if volume < 0.99 || volume > 1.01 {
+        parts.push("volume=$volume")
+    }
+    for ae in effects {
+        if !ae.enabled { continue }
+        if find_effect(ae.id) is .Some(def) {
+            if def.kind == .AudioEffect && !def.ffmpeg_expr.is_empty() {
+                parts.push(def.ffmpeg_expr.clone())
+            }
+        }
+    }
+    std.text.join(parts, ",")
+}

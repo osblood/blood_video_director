@@ -1,0 +1,26 @@
+/// `hvideo_ui`: native GPU non-linear video editor desktop window on BloodHeroUI (PoraUI), ported from Concat.
+Package {
+    name: "hvideo_ui"
+    entry: "hvideo_ui.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "video_core", source: .Path { path: "../lib/video_core" } }
+        Dep { name: "video_effects", source: .Path { path: "../lib/video_effects" } }
+        Dep { name: "video_doc", source: .Path { path: "../lib/video_doc" } }
+        Dep { name: "video_render", source: .Path { path: "../lib/video_render" } }
+        Dep { name: "video_media", source: .Path { path: "../lib/video_media" }, caps: [.Process] }
+        Dep { name: "video_engine", source: .Path { path: "../lib/video_engine" }, caps: [.Fs] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "poraui.core" }
+        Dep { name: "poraui.theme" }
+        Dep { name: "poraui" }
+        Dep { name: "poraui.scene" }
+        Dep { name: "poraui.capture", allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+        Dep { name: "ui_debug_api" }
+        Dep { name: "ui_debug", allow_ffi: true }
+    ]
+}

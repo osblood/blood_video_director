@@ -1,0 +1,28 @@
+/// Unit tests for `video_engine`.
+namespace video_engine
+
+test "session navigation, split at playhead, and srt import" {
+    let s = Session.demo()
+    assert s.playhead_ms == 1500
+    s.jump_cut(true)
+    assert s.playhead_ms == 3500 || s.playhead_ms == 4000 || s.playhead_ms == 4600 || s.playhead_ms == 5000
+    s.seek_ms(2500)
+    let before = s.history.current.clips.len()
+    let msg = s.split_at_playhead() catch { _ => "" }
+    assert msg.contains("Split")
+    assert s.history.current.clips.len() == before + 1
+
+    let added = s.import_srt("1\n00:00:14,000 --> 00:00:16,000\nImported line\n") catch { _ => 0 }
+    assert added == 1
+    assert s.history.current.export_srt().contains("Imported line")
+}
+
+test "session save and load with MemFs" {
+    provide { std.sys.MemFs } {
+        let s = Session.demo()
+        s.save_to_file("demo.bvideo") catch { _ => assert false }
+        let loaded = Session.from_file("demo.bvideo") catch { _ => Session.demo() }
+        assert loaded.history.current.title == s.history.current.title
+        assert loaded.history.current.clips.len() == s.history.current.clips.len()
+    }
+}

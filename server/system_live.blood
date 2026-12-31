@@ -1,0 +1,21 @@
+/// Live RPC implementation of `blood_video_director.system`.
+namespace video_server.system
+
+pub layer SystemApi.Live: SystemApi needs { rpcbin.Caller, video_server.VideoStore } {
+    fn ping() -> bool fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        true
+    }
+
+    fn health() -> Health fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let (projs, clips) = video_server.VideoStore.stats()
+        Health {
+            service: video_server.SERVICE_NAME
+            version: video_server.SERVICE_VERSION
+            open_projects: projs
+            total_clips: clips
+            catalogue_effects: video_effects.builtin_catalogue().len()
+        }
+    }
+}

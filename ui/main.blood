@@ -1,0 +1,171 @@
+/// Entry point for `hvideo_ui`: native GPU PoraUI desktop video editor, headless PNG scene capture, and `--debug` live inspection.
+namespace hvideo_ui
+
+const SCENES: [str; 8] = ["editor", "empty", "effects", "transcript", "color", "export_modal", "new_modal", "shortcuts_modal"]
+
+priv fn flag_val(args: [str], flag: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+priv fn has_flag(args: [str], flag: str) -> bool {
+    for a in args { if a == flag { return true } }
+    false
+}
+
+priv fn parse_size(raw: str) -> (u32, u32) {
+    let parts = raw.split("x")
+    if parts.len() == 2 {
+        let w = (std.num.parse_u64(parts[0]) ?? 1280).to_u32()
+        let h = (std.num.parse_u64(parts[1]) ?? 820).to_u32()
+        return (std.num.clamp(w, 320u32, 4096u32), std.num.clamp(h, 240u32, 4096u32))
+    }
+    (1280u32, 820u32)
+}
+
+priv fn first_positional_file(args: [str]) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--debug" || a == "--scene" || a == "--theme" || a == "--size" || a == "--snap" || a == "--strip" {
+            i += 2
+            continue
+        }
+        if !a.starts_with("-") { return .Some(a.clone()) }
+        i += 1
+    }
+    .None
+}
+
+/// Render a deterministic headless PNG snapshot with live GPU-uploaded video monitor frame.
+priv fn run_headless_snap(scene_name: str, dark: bool, width: u32, height: u32, snap_path: str) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio }
+{
+    let m = Model.for_scene(scene_name, dark)
+    let sh = ui.Window.open(width.to_f32(), height.to_f32(), "Blood Video Director", if dark { .Dark } else { .Light }, .Headless { scale: .Scale1x })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("Could not open headless GPU surface")
+        return 2
+    }
+    defer sh.close()
+    m.win_w = width.to_f32()
+    m.win_h = height.to_f32()
+    if !m.empty_mode && !m.preview_frame.pixels.is_empty() {
+        m.monitor_image = sh.upload_image(m.preview_frame.pixels.view_of(), m.preview_frame.width.to_u64(), m.preview_frame.height.to_u64())
+    }
+    let scene = ui.Scene.open<Msg>(512, width.to_f32(), height.to_f32())
+    defer scene.close()
+    scene.prefer(.Instant)
+    scene.input(mut m, .Tick(1000000000))
+    for _ in 0..2u64 {
+        scene.invalidate()
+        let kind = scene.step_host_with(m, mut sh) { state, mut v => ui.App.draw(state, mut v) }
+        let _ = sh.present_offscreen(mut scene, kind, false)
+    }
+    let dim = sh.pixel_size()
+    let total = dim.w.to_u64() * dim.h.to_u64() * 4
+    let pixels = Vec.filled<u8>(total, 0u8)
+    {
+        let buf = pixels.items.slice_mut(0, total)
+        let n = sh.read_pixels(mut buf)
+        if n != total {
+            std.sys.Stdio.eprintln("Incomplete GPU pixel readback")
+            return 2
+        }
+        poraui.capture.to_straight_rgba(mut buf, poraui.capture.readback_encoding())
+    }
+    let png = image.png_encode(image.Image { w: dim.w, h: dim.h, pixels }) catch { _ => {
+        std.sys.Stdio.eprintln("PNG encode failed")
+        return 2
+    } }
+    std.sys.Fs.write_atomic(snap_path, png.view_of()) catch { e => {
+        std.sys.Stdio.eprintln("Write failed ($snap_path): ${e.kind}")
+        return 2
+    } }
+    0
+}
+
+/// Run Blood Video Director desktop window or headless visual snapshot.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
+        let args = std.os.args()
+        if command_line.standard(command_line.About { name: "hvideo_ui", version: "0.1.0", line: "Blood Video Director desktop studio", serves: false, window: true }, args) is .Some(code) {
+            return code
+        }
+        if has_flag(args.view_of(), "--list-scenes") {
+            for sc in SCENES {
+                let b = std.bytes.of_str("$sc\n")
+                let _ = std.sys.Stdio.write_out(b.view_of()) ?? ()
+            }
+            return 0
+        }
+        if flag_val(args.view_of(), "--snap") is .Some(snap_path) {
+            let scene_name = flag_val(args.view_of(), "--scene") ?? "editor"
+            let dark = (flag_val(args.view_of(), "--theme") ?? "dark") == "dark"
+            let (w, h) = parse_size(flag_val(args.view_of(), "--size") ?? "1280x820")
+            return run_headless_snap(scene_name, dark, w, h, snap_path)
+        }
+        let watch = rpcbin.stop_signals() catch { e => {
+            std.sys.Stdio.eprintln("signals: ${e.kind}")
+            return 1
+        } }
+        defer { std.sys.Signals.close(move watch) ?? () }
+
+        let model = if first_positional_file(args.view_of()) is .Some(path) {
+            match (try video_engine.Session.from_file(path)) {
+                .Ok(sess) => {
+                    let m = Model.from_session(move sess, true)
+                    m.status = "Opened $path"
+                    m
+                }
+                .Err(e) => {
+                    let m = Model.demo(true)
+                    m.status = "Could not open $path: ${e.message}"
+                    m
+                }
+            }
+        } else {
+            Model.demo(true)
+        }
+
+        ui_debug.run_with_window(
+            "Blood Video Director",
+            1280.0,
+            820.0,
+            ui.tokens.Theme.Dark,
+            watch,
+            mut model,
+            { s, mut v => ui.App.draw(s, mut v) },
+            { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
+            { mut s, move news =>
+                let changed = false
+                if news.w > 0.0 && (news.w != s.win_w || news.h != s.win_h) {
+                    s.win_w = news.w
+                    s.win_h = news.h
+                    changed = true
+                }
+                if !news.images.is_empty() {
+                    if !s.monitor_image.is_none() { s.release_images.push(s.monitor_image) }
+                    s.monitor_image = news.images[0]
+                    changed = true
+                }
+                let wish = ui_debug.Wish {
+                    release: std.mem.take(mut s.release_images)
+                    theme: .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+                }
+                if s.preview_dirty && !s.empty_mode && !s.preview_frame.pixels.is_empty() {
+                    s.preview_dirty = false
+                    wish.images.push(ui_debug.Pixels {
+                        wide: s.preview_frame.width.to_u64()
+                        high: s.preview_frame.height.to_u64()
+                        rgba: s.preview_frame.pixels.clone()
+                    })
+                    changed = true
+                }
+                ui_debug.Turn { changed, wish }
+            },
+        )
+    }
+}

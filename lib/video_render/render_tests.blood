@@ -1,0 +1,12 @@
+/// Unit tests for `video_render`.
+namespace video_render
+
+test "render demo frame and encode ppm" {
+    let proj = video_doc.Project.demo_project()
+    let frame = render_frame(proj, 1500, 160, 90)
+    assert frame.width == 160 && frame.height == 90
+    assert frame.pixels.len() == 160 * 90 * 4
+    let ppm = encode_ppm(frame)
+    assert ppm.len() > 160 * 90 * 3
+    assert ppm[0] == 80u8 && ppm[1] == 54u8 // "P6"
+}

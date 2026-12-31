@@ -1,0 +1,24 @@
+Workspace {
+    toolchain: "0.0.28"
+    members: [
+        "server",
+        "ui",
+        // Repo-owned libraries (listed in lib.own and tracked in Git).
+        "lib/video_core",
+        "lib/video_effects",
+        "lib/video_doc",
+        "lib/video_render",
+        "lib/video_media",
+        "lib/video_engine",
+        // Shared libraries mirrored by `make libs` from ../blood_lib and ../poraui.
+        "lib/rpcbin",
+        "lib/command_line",
+        "lib/ui_debug_api",
+        "lib/ui_debug",
+        "lib/poraui_core",
+        "lib/poraui_theme",
+        "lib/poraui",
+        "lib/poraui_scene",
+        "lib/poraui_capture",
+    ]
+}

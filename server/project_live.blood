@@ -1,0 +1,81 @@
+/// Live RPC implementation of `blood_video_director.project`.
+namespace video_server.project
+
+priv fn parse_preset(name: str) -> video_core.AspectPreset {
+    match std.text.ascii_lower_str(name.trim()) {
+        "shorts" | "vertical" | "9:16" => .VerticalShorts
+        "square" | "1:1" => .Square1080
+        "4k" | "uhd" => .Cinema4K
+        "portrait" | "4:5" => .Portrait4x5
+        _ => .Landscape1080p
+    }
+}
+
+priv fn failed(code: str, msg: str) -> rpcbin.Fault {
+    rpcbin.declared(0, "[$code] $msg", .None)
+}
+
+pub layer ProjectApi.Live: ProjectApi needs { rpcbin.Caller, video_server.VideoStore, std.sys.Fs } {
+    fn project_create(request: ProjectCreate) -> ProjectInfo fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let sess = if request.demo {
+            video_engine.Session.demo()
+        } else {
+            let title = if request.title.trim().is_empty() { "Untitled Video" } else { request.title.trim() }
+            video_engine.Session.new_blank(title, parse_preset(request.preset), video_core.FrameRate.fps_30())
+        }
+        let (_, info) = video_server.VideoStore.insert(move sess)
+        info
+    }
+
+    fn project_open(path: str) -> ProjectInfo fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let sess = video_engine.Session.from_file(path) catch { e => fail failed(e.code, e.message) }
+        let (_, info) = video_server.VideoStore.insert(move sess)
+        info
+    }
+
+    fn project_list() -> Vec<ProjectInfo> fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        video_server.VideoStore.list_projs()
+    }
+
+    fn project_info(project_id: str) -> ProjectInfo fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(project_id) else {
+            fail failed("not_found", "Project '$project_id' not found")
+        }
+        video_server.project_info_of(project_id, s)
+    }
+
+    fn project_save(request: ProjectSave) -> ProjectInfo fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(request.project_id) else {
+            fail failed("not_found", "Project '${request.project_id}' not found")
+        }
+        let target = if request.path.trim().is_empty() { s.path.clone() ?? "project.bvideo" } else { request.path.trim() }
+        s.save_to_file(target) catch { e => fail failed(e.code, e.message) }
+        let info = video_server.project_info_of(request.project_id, s)
+        let _ = video_server.VideoStore.put_proj(request.project_id, move s)
+        info
+    }
+
+    fn project_undo(request: ProjectUndo) -> ProjectInfo fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        let .Some(s) = video_server.VideoStore.get_proj(request.project_id) else {
+            fail failed("not_found", "Project '${request.project_id}' not found")
+        }
+        if request.redo { let _ = s.redo() } else { let _ = s.undo() }
+        let info = video_server.project_info_of(request.project_id, s)
+        let _ = video_server.VideoStore.put_proj(request.project_id, move s)
+        info
+    }
+
+    fn project_close(project_id: str) -> bool fails { rpcbin.Fault } {
+        video_server.require_caller()?
+        if !video_server.VideoStore.remove_proj(project_id) {
+            fail failed("not_found", "Project '$project_id' not found")
+        }
+        true
+    }
+}

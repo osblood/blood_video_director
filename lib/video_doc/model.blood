@@ -1,0 +1,372 @@
+/// Video project document model: tracks, clips, media bin, transcript words, markers, and `.bvideo` persistence.
+namespace video_doc
+
+@derive(Copy, Eq, std.Json)
+pub enum TrackKind {
+    Video
+    Audio
+    Title
+    Caption
+    Adjustment
+}
+
+pub fn TrackKind.label(k: TrackKind) -> str {
+    match k {
+        .Video => "Video"
+        .Audio => "Audio"
+        .Title => "Titles"
+        .Caption => "Captions"
+        .Adjustment => "FX"
+    }
+}
+
+pub fn TrackKind.badge(k: TrackKind) -> str {
+    match k {
+        .Video => "V"
+        .Audio => "A"
+        .Title => "T"
+        .Caption => "C"
+        .Adjustment => "FX"
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ClipKind {
+    Video
+    Audio
+    Image
+    Title
+    Caption
+    ColorCard
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum VideoCodec {
+    H264
+    Hevc
+    Av1
+    ProRes
+}
+
+pub fn VideoCodec.label(c: VideoCodec) -> str {
+    match c {
+        .H264 => "H.264 (MP4)"
+        .Hevc => "HEVC / H.265 (10-bit)"
+        .Av1 => "AV1 (Web / 4K)"
+        .ProRes => "Apple ProRes 422"
+    }
+}
+
+pub fn VideoCodec.ffmpeg_vcodec(c: VideoCodec) -> str {
+    match c {
+        .H264 => "libx264"
+        .Hevc => "libx265"
+        .Av1 => "libsvtav1"
+        .ProRes => "prores_ks"
+    }
+}
+
+@derive(std.Json)
+pub struct VideoSettings {
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps: video_core.FrameRate = video_core.FrameRate { num: 30, den: 1 }
+    pub sample_rate: u32 = 48000
+    pub background_hex: str = "#0B0D12"
+}
+
+@derive(std.Json)
+pub struct ExportSettings {
+    pub output_path: str = "export.mp4"
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps: u32 = 30
+    pub codec: VideoCodec = .H264
+    pub crf: u32 = 18
+    pub audio_bitrate_kbps: u32 = 192
+    pub burn_captions: bool = true
+}
+
+@derive(std.Json)
+pub struct MediaAsset {
+    pub id: str = ""
+    pub name: str = ""
+    pub path: str = ""
+    pub kind: ClipKind = .Video
+    pub duration_ms: i64 = 5000
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps_num: u32 = 30
+    pub fps_den: u32 = 1
+    pub has_audio: bool = true
+    pub accent_hue: u32 = 210
+}
+
+@derive(std.Json)
+pub struct Clip {
+    pub id: str = ""
+    pub track_id: str = ""
+    pub asset_id: str = ""
+    pub name: str = ""
+    pub kind: ClipKind = .Video
+    pub start_ms: i64 = 0
+    pub duration_ms: i64 = 4000
+    pub source_in_ms: i64 = 0
+    pub source_duration_ms: i64 = 10000
+    pub speed: f64 = 1.0
+    pub reversed: bool = false
+    pub frozen: bool = false
+    pub opacity: f64 = 1.0
+    pub blend_mode: video_core.BlendMode = .Normal
+    pub transform: video_core.Transform2D = video_core.Transform2D {}
+    pub grade: video_core.ColorGrade = video_core.ColorGrade {}
+    pub volume: f64 = 1.0
+    pub muted: bool = false
+    pub effects: Vec<video_effects.AppliedEffect> = []
+    pub transition_in: str = ""
+    pub transition_in_ms: i64 = 500
+    pub text: str = ""
+    pub caption_style: video_effects.CaptionStyle = .Karaoke
+    pub accent_hue: u32 = 210
+    pub opacity_keys: Vec<video_core.Keyframe> = []
+    pub scale_keys: Vec<video_core.Keyframe> = []
+}
+
+pub fn Clip.end_ms(c: Clip) -> i64 {
+    c.start_ms + c.duration_ms
+}
+
+@derive(std.Json)
+pub struct Track {
+    pub id: str = ""
+    pub name: str = ""
+    pub kind: TrackKind = .Video
+    pub muted: bool = false
+    pub locked: bool = false
+    pub hidden: bool = false
+    pub solo: bool = false
+}
+
+/// A word in the synced transcript (Concat's edit-video-like-a-document model).
+@derive(std.Json)
+pub struct TranscriptWord {
+    pub id: str = ""
+    pub clip_id: str = ""
+    pub text: str = ""
+    pub start_ms: i64 = 0
+    pub end_ms: i64 = 500
+    pub is_filler: bool = false
+    pub deleted: bool = false
+}
+
+@derive(std.Json)
+pub struct Marker {
+    pub id: str = ""
+    pub time_ms: i64 = 0
+    pub label: str = ""
+    pub color: str = "accent"
+}
+
+@derive(std.Json)
+pub struct Project {
+    pub version: u32 = 1
+    pub title: str = "Untitled Video"
+    pub video: VideoSettings = VideoSettings {}
+    pub magnetic: bool = true
+    pub snapping: bool = true
+    pub next_id: u64 = 100
+    pub assets: Vec<MediaAsset> = []
+    pub tracks: Vec<Track> = []
+    pub clips: Vec<Clip> = []
+    pub transcript: Vec<TranscriptWord> = []
+    pub markers: Vec<Marker> = []
+}
+
+pub fn Project.mint_id(mut p: Project, prefix: str) -> str {
+    let n = p.next_id
+    p.next_id += 1
+    "${prefix}_$n"
+}
+
+pub fn Project.new_blank(title: str, preset: video_core.AspectPreset, fps: video_core.FrameRate) -> Project {
+    let (w, h) = preset.dimensions()
+    Project {
+        version: 1
+        title: title.clone()
+        video: VideoSettings { width: w, height: h, fps: fps }
+        magnetic: true
+        snapping: true
+        next_id: 20
+        assets: []
+        tracks: [
+            Track { id: "t_title", name: "T1 Titles", kind: .Title },
+            Track { id: "t_v1", name: "V1 Main", kind: .Video },
+            Track { id: "t_cap", name: "C1 Captions", kind: .Caption },
+            Track { id: "t_a1", name: "A1 Audio", kind: .Audio },
+        ]
+        clips: []
+        transcript: []
+        markers: []
+    }
+}
+
+/// Build a rich studio demo project showcasing multi-track editing, transitions, captions, effects, and transcript editing.
+pub fn Project.demo_project() -> Project {
+    Project {
+        version: 1
+        title: "Launch Reel — 4K Cut"
+        video: VideoSettings { width: 1920, height: 1080, fps: video_core.FrameRate.fps_30() }
+        magnetic: true
+        snapping: true
+        next_id: 100
+        assets: [
+            MediaAsset { id: "m_1", name: "01_studio_intro.mp4", path: "footage/01_studio_intro.mp4", kind: .Video, duration_ms: 6000, width: 1920, height: 1080, fps_num: 30, fps_den: 1, has_audio: true, accent_hue: 205 },
+            MediaAsset { id: "m_2", name: "02_product_broll.mp4", path: "footage/02_product_broll.mp4", kind: .Video, duration_ms: 5500, width: 3840, height: 2160, fps_num: 60, fps_den: 1, has_audio: false, accent_hue: 165 },
+            MediaAsset { id: "m_3", name: "03_outdoor_outro.mp4", path: "footage/03_outdoor_outro.mp4", kind: .Video, duration_ms: 5000, width: 1920, height: 1080, fps_num: 30, fps_den: 1, has_audio: true, accent_hue: 28 },
+            MediaAsset { id: "m_4", name: "synth_pulse_120bpm.wav", path: "audio/synth_pulse_120bpm.wav", kind: .Audio, duration_ms: 16500, width: 0, height: 0, fps_num: 0, fps_den: 1, has_audio: true, accent_hue: 280 },
+            MediaAsset { id: "m_5", name: "brand_logo_card.png", path: "graphics/brand_logo_card.png", kind: .Image, duration_ms: 3500, width: 1920, height: 1080, fps_num: 30, fps_den: 1, has_audio: false, accent_hue: 335 },
+        ]
+        tracks: [
+            Track { id: "t_title", name: "T1 Titles", kind: .Title },
+            Track { id: "t_v1", name: "V1 Main", kind: .Video },
+            Track { id: "t_cap", name: "C1 Captions", kind: .Caption },
+            Track { id: "t_a1", name: "A1 Music", kind: .Audio },
+        ]
+        clips: [
+            Clip {
+                id: "c_title1", track_id: "t_title", asset_id: "", name: "Opening Title", kind: .Title,
+                start_ms: 500, duration_ms: 3500, source_in_ms: 0, source_duration_ms: 3500,
+                text: "BLOOD VIDEO DIRECTOR", accent_hue: 42,
+                effects: [video_effects.AppliedEffect { id: "concat.anim.pop_in", enabled: true, intensity: 1.0 }],
+            },
+            Clip {
+                id: "c_v1", track_id: "t_v1", asset_id: "m_1", name: "01_studio_intro.mp4", kind: .Video,
+                start_ms: 0, duration_ms: 5000, source_in_ms: 0, source_duration_ms: 6000,
+                grade: video_core.ColorGrade { exposure: 0.1, contrast: 1.08, saturation: 1.12, vignette: 0.2 },
+                effects: [video_effects.AppliedEffect { id: "concat.cinematic", enabled: true, intensity: 0.8 }],
+                accent_hue: 205,
+            },
+            Clip {
+                id: "c_v2", track_id: "t_v1", asset_id: "m_2", name: "02_product_broll.mp4", kind: .Video,
+                start_ms: 5000, duration_ms: 4500, source_in_ms: 500, source_duration_ms: 5500,
+                speed: 1.25, transition_in: "concat.trans.dissolve", transition_in_ms: 600,
+                grade: video_core.ColorGrade { exposure: 0.05, contrast: 1.12, saturation: 1.18, temperature: 0.1 },
+                effects: [video_effects.AppliedEffect { id: "concat.vivid", enabled: true, intensity: 0.75 }],
+                accent_hue: 165,
+            },
+            Clip {
+                id: "c_v3", track_id: "t_v1", asset_id: "m_3", name: "03_outdoor_outro.mp4", kind: .Video,
+                start_ms: 9500, duration_ms: 4500, source_in_ms: 0, source_duration_ms: 5000,
+                transition_in: "concat.trans.wipe_left", transition_in_ms: 500,
+                grade: video_core.ColorGrade { exposure: 0.0, contrast: 1.05, saturation: 1.1, temperature: 0.18, vignette: 0.3 },
+                effects: [video_effects.AppliedEffect { id: "concat.warm_gold", enabled: true, intensity: 0.7 }],
+                accent_hue: 28,
+            },
+            Clip {
+                id: "c_cap1", track_id: "t_cap", asset_id: "", name: "Caption 1", kind: .Caption,
+                start_ms: 400, duration_ms: 4200, source_in_ms: 0, source_duration_ms: 4200,
+                text: "Cut your video by editing its transcript.", caption_style: .Karaoke, accent_hue: 190,
+            },
+            Clip {
+                id: "c_cap2", track_id: "t_cap", asset_id: "", name: "Caption 2", kind: .Caption,
+                start_ms: 5100, duration_ms: 4100, source_in_ms: 0, source_duration_ms: 4100,
+                text: "Frame-accurate timelines & 4K export, 100% local.", caption_style: .Highlight, accent_hue: 190,
+            },
+            Clip {
+                id: "c_cap3", track_id: "t_cap", asset_id: "", name: "Caption 3", kind: .Caption,
+                start_ms: 9600, duration_ms: 4000, source_in_ms: 0, source_duration_ms: 4000,
+                text: "No watermark. No subscription. Built in Blood.", caption_style: .Pop, accent_hue: 190,
+            },
+            Clip {
+                id: "c_a1", track_id: "t_a1", asset_id: "m_4", name: "synth_pulse_120bpm.wav", kind: .Audio,
+                start_ms: 0, duration_ms: 14000, source_in_ms: 0, source_duration_ms: 16500,
+                volume: 0.85, accent_hue: 280,
+                effects: [video_effects.AppliedEffect { id: "concat.audio.voice_enhance", enabled: true, intensity: 0.8 }],
+            },
+        ]
+        transcript: [
+            TranscriptWord { id: "w_1", clip_id: "c_v1", text: "Cut", start_ms: 400, end_ms: 900 },
+            TranscriptWord { id: "w_2", clip_id: "c_v1", text: "your", start_ms: 900, end_ms: 1300 },
+            TranscriptWord { id: "w_3", clip_id: "c_v1", text: "video", start_ms: 1300, end_ms: 1900 },
+            TranscriptWord { id: "w_4", clip_id: "c_v1", text: "um", start_ms: 1900, end_ms: 2300, is_filler: true },
+            TranscriptWord { id: "w_5", clip_id: "c_v1", text: "by", start_ms: 2300, end_ms: 2700 },
+            TranscriptWord { id: "w_6", clip_id: "c_v1", text: "editing", start_ms: 2700, end_ms: 3400 },
+            TranscriptWord { id: "w_7", clip_id: "c_v1", text: "its", start_ms: 3400, end_ms: 3800 },
+            TranscriptWord { id: "w_8", clip_id: "c_v1", text: "transcript.", start_ms: 3800, end_ms: 4600 },
+            TranscriptWord { id: "w_9", clip_id: "c_v2", text: "Frame-accurate", start_ms: 5100, end_ms: 6100 },
+            TranscriptWord { id: "w_10", clip_id: "c_v2", text: "timelines", start_ms: 6100, end_ms: 6900 },
+            TranscriptWord { id: "w_11", clip_id: "c_v2", text: "uh", start_ms: 6900, end_ms: 7300, is_filler: true },
+            TranscriptWord { id: "w_12", clip_id: "c_v2", text: "and", start_ms: 7300, end_ms: 7700 },
+            TranscriptWord { id: "w_13", clip_id: "c_v2", text: "4K", start_ms: 7700, end_ms: 8200 },
+            TranscriptWord { id: "w_14", clip_id: "c_v2", text: "export.", start_ms: 8200, end_ms: 9200 },
+            TranscriptWord { id: "w_15", clip_id: "c_v3", text: "No", start_ms: 9600, end_ms: 10100 },
+            TranscriptWord { id: "w_16", clip_id: "c_v3", text: "watermark,", start_ms: 10100, end_ms: 11200 },
+            TranscriptWord { id: "w_17", clip_id: "c_v3", text: "built", start_ms: 11200, end_ms: 12000 },
+            TranscriptWord { id: "w_18", clip_id: "c_v3", text: "in", start_ms: 12000, end_ms: 12500 },
+            TranscriptWord { id: "w_19", clip_id: "c_v3", text: "Blood.", start_ms: 12500, end_ms: 13600 },
+        ]
+        markers: [
+            Marker { id: "mk_1", time_ms: 0, label: "Intro", color: "accent" },
+            Marker { id: "mk_2", time_ms: 5000, label: "B-Roll Cut", color: "success" },
+            Marker { id: "mk_3", time_ms: 9500, label: "Outro Beat", color: "warning" },
+        ]
+    }
+}
+
+/// Total duration of the timeline in milliseconds (max clip end).
+pub fn Project.duration_ms(p: Project) -> i64 {
+    let end: i64 = 0
+    for c in p.clips {
+        let ce = c.end_ms()
+        if ce > end { end = ce }
+    }
+    end
+}
+
+pub fn Project.find_clip_idx(p: Project, clip_id: str) -> Option<u64> {
+    for i in 0..p.clips.len() {
+        if p.clips[i].id == clip_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Project.find_track_idx(p: Project, track_id: str) -> Option<u64> {
+    for i in 0..p.tracks.len() {
+        if p.tracks[i].id == track_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Project.find_asset_idx(p: Project, asset_id: str) -> Option<u64> {
+    for i in 0..p.assets.len() {
+        if p.assets[i].id == asset_id { return .Some(i) }
+    }
+    .None
+}
+
+/// Export all caption clips as SubRip (`.srt`) cues.
+pub fn Project.export_srt(p: Project) -> str {
+    let cues: Vec<video_effects.SrtCue> = []
+    let idx: u64 = 1
+    for c in p.clips {
+        if c.kind == .Caption && !c.text.is_empty() {
+            cues.push(video_effects.SrtCue {
+                index: idx
+                start_ms: c.start_ms
+                end_ms: c.end_ms()
+                text: c.text.clone()
+            })
+            idx += 1
+        }
+    }
+    cues.sort_by_key { x => x.start_ms }
+    video_effects.encode_srt(cues.view_of())
+}
+
+pub fn Project.to_json(p: Project) -> str {
+    std.json.encode(p)
+}
+
+pub fn Project.from_json(raw: str) -> Project fails { std.json.Bad } {
+    std.json.decode<Project>(raw)?
+}

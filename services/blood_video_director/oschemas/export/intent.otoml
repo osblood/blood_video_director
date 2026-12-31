@@ -1,0 +1,12 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_video_director"
+domain  = "export"
+summary = "FFmpeg video export and software preview frame rendering."
+
+purposes = [
+  "export a video project to MP4, HEVC, AV1, or ProRes",
+  "render a single preview frame from a timeline",
+  "plan an FFmpeg export command for a video timeline",
+]

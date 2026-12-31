@@ -1,0 +1,7 @@
+/// `video_effects`: built-in Concat-style effect, filter, transition, audio-effect, and caption-style catalogue + SRT codec.
+Package {
+    name: "video_effects"
+    deps: [
+        Dep { name: "video_core", source: .Path { path: "../video_core" } }
+    ]
+}

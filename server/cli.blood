@@ -1,0 +1,136 @@
+/// Headless video editing CLI subcommands for `hvideo`.
+namespace video_server
+
+priv fn out_line(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$s\n").view_of()) catch { e => std.sys.Stdio.eprintln("write failed: ${e.kind}") }
+}
+
+priv fn has_flag(args: [str], flag: str) -> bool {
+    for a in args { if a == flag { return true } }
+    false
+}
+
+priv fn flag_val(args: [str], flag: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+pub fn try_run_cli(args: [str]) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    if args.is_empty() { return .None }
+    match args[0] {
+        "new" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: hvideo new <OUT.bvideo> [--demo] [--title NAME]")
+                return .Some(2)
+            }
+            let out_path = args[1]
+            let demo = has_flag(args, "--demo")
+            let title = flag_val(args, "--title") ?? "Untitled Video"
+            let s = if demo {
+                video_engine.Session.demo()
+            } else {
+                video_engine.Session.new_blank(title, .Landscape1080p, video_core.FrameRate.fps_30())
+            }
+            s.save_to_file(out_path) catch { e => {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return .Some(1)
+            } }
+            out_line("Created $out_path (${s.history.current.clips.len()} clips, ${s.history.current.duration_ms()} ms)")
+            .Some(0)
+        }
+        "info" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: hvideo info <PROJECT.bvideo> [--json]")
+                return .Some(2)
+            }
+            let s = video_engine.Session.from_file(args[1]) catch { e => {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return .Some(1)
+            } }
+            let p = s.history.current
+            if has_flag(args, "--json") {
+                out_line(p.to_json())
+            } else {
+                let dur = video_core.format_timecode(p.duration_ms(), p.video.fps)
+                out_line("${p.title} — ${p.video.width}x${p.video.height} @ ${p.video.fps.label()} | duration $dur | ${p.tracks.len()} tracks | ${p.clips.len()} clips")
+            }
+            .Some(0)
+        }
+        "probe" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: hvideo probe <MEDIA_FILE>")
+                return .Some(2)
+            }
+            let info = video_media.probe_file_live(args[1]) catch { e => {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return .Some(1)
+            } }
+            out_line(std.json.encode(info))
+            .Some(0)
+        }
+        "catalogue" => {
+            for e in video_effects.builtin_catalogue() {
+                out_line("${e.id}  [${e.kind.label()}]  ${e.name} — ${e.description}")
+            }
+            .Some(0)
+        }
+        "srt" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: hvideo srt <PROJECT.bvideo>")
+                return .Some(2)
+            }
+            let s = video_engine.Session.from_file(args[1]) catch { e => {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return .Some(1)
+            } }
+            out_line(s.history.current.export_srt())
+            .Some(0)
+        }
+        "render-frame" => {
+            if args.len() < 3 {
+                std.sys.Stdio.eprintln("usage: hvideo render-frame <PROJECT.bvideo> <OUT.ppm> [--ms 1500]")
+                return .Some(2)
+            }
+            let s = video_engine.Session.from_file(args[1]) catch { e => {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return .Some(1)
+            } }
+            let ms = std.num.parse_i64(flag_val(args, "--ms") ?? "1500") catch {
+                std.Malformed { .. } => 1500i64
+                std.Overflow { .. } => 1500i64
+            }
+            let frame = video_render.render_frame(s.history.current, ms, 640, 360)
+            let ppm = video_render.encode_ppm(frame)
+            std.sys.Fs.write(args[2], ppm) catch { e => {
+                std.sys.Stdio.eprintln("write failed: ${e.kind}")
+                return .Some(1)
+            } }
+            out_line("Rendered ${args[2]} (640x360 @ ${ms}ms)")
+            .Some(0)
+        }
+        "export" => {
+            if args.len() < 3 {
+                std.sys.Stdio.eprintln("usage: hvideo export <PROJECT.bvideo> <OUT.mp4> [--dry-run]")
+                return .Some(2)
+            }
+            let s = video_engine.Session.from_file(args[1]) catch { e => {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return .Some(1)
+            } }
+            let dry = has_flag(args, "--dry-run")
+            let settings = video_doc.ExportSettings {
+                output_path: args[2].clone()
+                width: s.history.current.video.width
+                height: s.history.current.video.height
+                fps: 30
+                codec: .H264
+            }
+            let res = video_media.run_export_live(s.history.current, settings, dry)
+            out_line("${res.message}\nffmpeg ${std.text.join(res.ffmpeg_args, " ")}")
+            .Some(if res.ok { 0u8 } else { 1u8 })
+        }
+        _ => .None
+    }
+}

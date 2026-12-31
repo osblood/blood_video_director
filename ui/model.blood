@@ -1,0 +1,536 @@
+/// Elm-style `Model`, `Msg`, and `ui.App` state machine for `hvideo_ui` (Blood Video Director).
+namespace hvideo_ui
+
+@derive(Copy, Eq)
+pub enum LeftTab {
+    Media
+    Effects
+    Transitions
+    Titles
+    Transcript
+}
+
+@derive(Copy, Eq)
+pub enum InspectorTab {
+    Video
+    Color
+    Audio
+    Effects
+}
+
+@derive(Copy, Eq)
+pub enum ModalKind {
+    None
+    NewProject
+    Export
+    Shortcuts
+}
+
+pub enum Msg {
+    Noop
+    ToggleTheme
+    Undo
+    Redo
+    ToggleMagnetic
+    ToggleSnapping
+    ToggleRazor
+    SelectLeftTab(LeftTab)
+    SelectInspectorTab(InspectorTab)
+    OpenModal(ModalKind)
+    CloseModal
+    TogglePlay
+    SeekMs(i64)
+    StepFrames(i64)
+    JumpCut(bool)
+    GoHome
+    GoEnd
+    SelectClip(str)
+    SplitAtPlayhead
+    DeleteSelected(bool)
+    DuplicateSelected
+    AddClipFromAsset(str)
+    AddNewTitle
+    AddNewCaption
+    ApplyEffect(str)
+    ToggleEffect(str)
+    RemoveEffect(str)
+    ApplyTransition(str)
+    SetSpeed(f64)
+    SetOpacity(f32)
+    CycleBlendMode
+    ToggleFreeze
+    SetExposure(f32)
+    SetContrast(f32)
+    SetSaturation(f32)
+    SetTemperature(f32)
+    SetVignette(f32)
+    ResetGrade
+    SetVolume(f32)
+    ToggleClipMute
+    SetClipText(str)
+    CycleCaptionStyle
+    ToggleTrackMute(str)
+    ToggleTrackLock(str)
+    ToggleTrackHidden(str)
+    ToggleTranscriptWord(str)
+    CutFillerWords
+    ZoomTimelineIn
+    ZoomTimelineOut
+    SetNewTitle(str)
+    SetNewPreset(video_core.AspectPreset)
+    ConfirmNewProject
+    LoadDemoProject
+    SetExportPath(str)
+    SetExportCodec(video_doc.VideoCodec)
+    SetExportPreset(u32, u32, u32)
+    RunExport
+    DismissToast
+}
+
+pub struct Model {
+    pub theme: poraui.theme.Theme
+    pub dark: bool = true
+    pub session: video_engine.Session
+    pub empty_mode: bool = false
+    pub razor_mode: bool = false
+    pub left_tab: LeftTab = .Media
+    pub inspector_tab: InspectorTab = .Video
+    pub modal: ModalKind = .None
+    pub new_title: str = "My Video Cut"
+    pub new_preset: video_core.AspectPreset = .Landscape1080p
+    pub export_settings: video_doc.ExportSettings = video_doc.ExportSettings {}
+    pub export_preview_cmd: str = ""
+    pub status: str = "Ready — 14.0s timeline loaded"
+    pub toast_title: str = ""
+    pub toast_body: str = ""
+    pub toast_color: poraui.core.Color = .Accent
+    pub preview_frame: video_render.FrameRGBA
+    pub monitor_image: ui.ImageId = ui.ImageId.none()
+    pub release_images: Vec<ui.ImageId> = []
+    pub preview_dirty: bool = true
+    pub win_w: f32 = 1280.0
+    pub win_h: f32 = 820.0
+}
+
+pub fn make_theme(dark: bool) -> poraui.theme.Theme {
+    if dark { poraui.theme.Theme.skin(.Dark, .Default) } else { poraui.theme.Theme.skin(.Light, .Default) }
+}
+
+pub fn Model.demo(dark: bool) -> Model {
+    let sess = video_engine.Session.demo()
+    let frame = sess.render_preview(480, 270)
+    let exp = video_doc.ExportSettings {
+        output_path: "launch_reel_4k.mp4"
+        width: 1920
+        height: 1080
+        fps: 30
+        codec: .H264
+        crf: 18
+    }
+    let cmd = "ffmpeg ${std.text.join(video_media.build_ffmpeg_export_args(sess.history.current, exp), " ")}"
+    Model {
+        theme: make_theme(dark)
+        dark: dark
+        session: move sess
+        empty_mode: false
+        export_settings: exp
+        export_preview_cmd: cmd
+        preview_frame: move frame
+        preview_dirty: true
+    }
+}
+
+pub fn Model.from_session(move sess: video_engine.Session, dark: bool) -> Model {
+    let frame = sess.render_preview(480, 270)
+    let empty = sess.history.current.clips.is_empty()
+    let exp = video_doc.ExportSettings {
+        output_path: "export.mp4"
+        width: sess.history.current.video.width
+        height: sess.history.current.video.height
+        fps: 30
+        codec: .H264
+    }
+    let cmd = "ffmpeg ${std.text.join(video_media.build_ffmpeg_export_args(sess.history.current, exp), " ")}"
+    Model {
+        theme: make_theme(dark)
+        dark: dark
+        session: move sess
+        empty_mode: empty
+        export_settings: exp
+        export_preview_cmd: cmd
+        preview_frame: move frame
+        preview_dirty: true
+    }
+}
+
+pub fn Model.for_scene(scene_name: str, dark: bool) -> Model {
+    let m = Model.demo(dark)
+    match scene_name {
+        "empty" => {
+            let blank = video_engine.Session.new_blank("New Project", .Landscape1080p, video_core.FrameRate.fps_30())
+            let bm = Model.from_session(move blank, dark)
+            bm.empty_mode = true
+            bm.status = "Create a new project or load the studio demo"
+            bm
+        }
+        "effects" => {
+            m.left_tab = .Effects
+            m.inspector_tab = .Effects
+            m
+        }
+        "transcript" => {
+            m.left_tab = .Transcript
+            m.inspector_tab = .Video
+            m
+        }
+        "color" => {
+            m.left_tab = .Media
+            m.inspector_tab = .Color
+            m
+        }
+        "export_modal" => {
+            m.modal = .Export
+            m
+        }
+        "new_modal" => {
+            m.modal = .NewProject
+            m
+        }
+        "shortcuts_modal" => {
+            m.modal = .Shortcuts
+            m
+        }
+        _ => m
+    }
+}
+
+pub fn Model.refresh_preview(mut m: Model) {
+    m.preview_frame = m.session.render_preview(480, 270)
+    m.preview_dirty = true
+    let args = video_media.build_ffmpeg_export_args(m.session.history.current, m.export_settings)
+    m.export_preview_cmd = "ffmpeg ${std.text.join(args, " ")}"
+}
+
+pub fn Model.push_toast(mut m: Model, title: str, body: str, color: poraui.core.Color) {
+    m.toast_title = title.clone()
+    m.toast_body = body.clone()
+    m.toast_color = color
+}
+
+priv fn apply_edit(mut s: Model, cmd: video_doc.EditCommand) {
+    match (try s.session.apply(cmd)) {
+        .Ok(summary) => {
+            s.empty_mode = false
+            s.status = summary
+            s.refresh_preview()
+        }
+        .Err(e) => {
+            s.status = e.message.clone()
+            s.push_toast("Edit Refused", e.message, .Danger)
+        }
+    }
+}
+
+priv fn next_blend(mode: video_core.BlendMode) -> video_core.BlendMode {
+    match mode {
+        .Normal => .Multiply
+        .Multiply => .Screen
+        .Screen => .Overlay
+        .Overlay => .Add
+        .Add => .Darken
+        .Darken => .Lighten
+        .Lighten => .Normal
+    }
+}
+
+priv fn next_caption_style(st: video_effects.CaptionStyle) -> video_effects.CaptionStyle {
+    match st {
+        .Classic => .Karaoke
+        .Karaoke => .Highlight
+        .Highlight => .Pop
+        .Pop => .CinemaSubtitle
+        .CinemaSubtitle => .NeonBox
+        .NeonBox => .Classic
+    }
+}
+
+priv fn update_model(mut s: Model, move msg: Msg) {
+    match move msg {
+        .Noop => ()
+        .ToggleTheme => {
+            s.dark = !s.dark
+            s.theme = make_theme(s.dark)
+        }
+        .Undo => {
+            if s.session.undo() {
+                s.status = "Undid last edit"
+                s.refresh_preview()
+            }
+        }
+        .Redo => {
+            if s.session.redo() {
+                s.status = "Redid edit"
+                s.refresh_preview()
+            }
+        }
+        .ToggleMagnetic => apply_edit(mut s, .ToggleMagnetic)
+        .ToggleSnapping => apply_edit(mut s, .ToggleSnapping)
+        .ToggleRazor => {
+            s.razor_mode = !s.razor_mode
+            s.status = if s.razor_mode { "Razor split tool active (B)" } else { "Selection tool active" }
+        }
+        .SelectLeftTab(tab) => s.left_tab = tab
+        .SelectInspectorTab(tab) => s.inspector_tab = tab
+        .OpenModal(mk) => {
+            s.modal = mk
+            if mk == .Export { s.refresh_preview() }
+        }
+        .CloseModal => s.modal = .None
+        .TogglePlay => {
+            s.session.playing = !s.session.playing
+            s.status = if s.session.playing { "Playing" } else { "Paused" }
+        }
+        .SeekMs(ms) => {
+            s.session.seek_ms(ms)
+            s.refresh_preview()
+        }
+        .StepFrames(d) => {
+            s.session.step_frames(d)
+            s.refresh_preview()
+        }
+        .JumpCut(fwd) => {
+            s.session.jump_cut(fwd)
+            s.refresh_preview()
+        }
+        .GoHome => {
+            s.session.seek_ms(0)
+            s.refresh_preview()
+        }
+        .GoEnd => {
+            let dur = s.session.history.current.duration_ms()
+            s.session.seek_ms(dur)
+            s.refresh_preview()
+        }
+        .SelectClip(cid) => {
+            s.session.selected_clip_id = .Some(cid.clone())
+            if s.razor_mode {
+                apply_edit(mut s, .SplitClip { clip_id: cid, at_ms: s.session.playhead_ms })
+            }
+        }
+        .SplitAtPlayhead => {
+            match (try s.session.split_at_playhead()) {
+                .Ok(summary) => {
+                    s.status = summary.clone()
+                    s.push_toast("Split Clip", summary, .Accent)
+                    s.refresh_preview()
+                }
+                .Err(e) => {
+                    s.status = e.message.clone()
+                    s.push_toast("Cannot Split", e.message, .Warning)
+                }
+            }
+        }
+        .DeleteSelected(ripple) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .DeleteClip { clip_id: cid, ripple: ripple })
+                s.session.selected_clip_id = if s.session.history.current.clips.is_empty() {
+                    .None
+                } else {
+                    .Some(s.session.history.current.clips[0].id.clone())
+                }
+            }
+        }
+        .DuplicateSelected => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .DuplicateClip(cid))
+            }
+        }
+        .AddClipFromAsset(aid) => {
+            let tid = "t_v1"
+            if s.session.history.current.find_asset_idx(aid) is .Some(ai) {
+                if s.session.history.current.assets[ai].kind == .Audio { tid = "t_a1" }
+            }
+            let start = s.session.playhead_ms
+            apply_edit(mut s, .AddClip { track_id: tid, asset_id: aid, start_ms: start, duration_ms: 0 })
+        }
+        .AddNewTitle => {
+            let st = s.session.playhead_ms
+            apply_edit(mut s, .AddTitleClip { track_id: "t_title", start_ms: st, duration_ms: 3000, text: "SCENE TITLE" })
+        }
+        .AddNewCaption => {
+            let st = s.session.playhead_ms
+            apply_edit(mut s, .AddCaptionClip { track_id: "t_cap", start_ms: st, duration_ms: 2500, text: "New caption line", style: .Karaoke })
+        }
+        .ApplyEffect(eid) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .AddClipEffect { clip_id: cid, effect_id: eid, intensity: 0.8 })
+            } else {
+                s.push_toast("No Clip Selected", "Select a clip on the timeline first.", .Warning)
+            }
+        }
+        .ToggleEffect(eid) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .ToggleClipEffect { clip_id: cid, effect_id: eid })
+            }
+        }
+        .RemoveEffect(eid) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .RemoveClipEffect { clip_id: cid, effect_id: eid })
+            }
+        }
+        .ApplyTransition(tid) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipTransition { clip_id: cid, transition_id: tid, duration_ms: 500 })
+            }
+        }
+        .SetSpeed(sp) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipSpeed { clip_id: cid, speed: sp })
+            }
+        }
+        .SetOpacity(op) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipOpacity { clip_id: cid, opacity: op.to_f64() })
+            }
+        }
+        .CycleBlendMode => {
+            if s.session.selected_clip() is .Some(c) {
+                apply_edit(mut s, .SetClipBlendMode { clip_id: c.id, mode: next_blend(c.blend_mode) })
+            }
+        }
+        .ToggleFreeze => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .FreezeClip(cid))
+            }
+        }
+        .SetExposure(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let g = c.grade
+                g.exposure = v.to_f64()
+                apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
+        .SetContrast(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let g = c.grade
+                g.contrast = v.to_f64()
+                apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
+        .SetSaturation(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let g = c.grade
+                g.saturation = v.to_f64()
+                apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
+        .SetTemperature(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let g = c.grade
+                g.temperature = v.to_f64()
+                apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
+        .SetVignette(v) => {
+            if s.session.selected_clip() is .Some(c) {
+                let g = c.grade
+                g.vignette = v.to_f64()
+                apply_edit(mut s, .SetClipGrade { clip_id: c.id, grade: g })
+            }
+        }
+        .ResetGrade => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipGrade { clip_id: cid, grade: video_core.ColorGrade.neutral() })
+            }
+        }
+        .SetVolume(v) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipVolume { clip_id: cid, volume: v.to_f64() })
+            }
+        }
+        .ToggleClipMute => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .ToggleClipMute(cid))
+            }
+        }
+        .SetClipText(txt) => {
+            if s.session.selected_clip_id.clone() is .Some(cid) {
+                apply_edit(mut s, .SetClipText { clip_id: cid, text: txt })
+            }
+        }
+        .CycleCaptionStyle => {
+            if s.session.selected_clip() is .Some(c) {
+                if s.session.history.current.find_clip_idx(c.id) is .Some(ci) {
+                    s.session.history.current.clips[ci].caption_style = next_caption_style(c.caption_style)
+                    s.status = "Caption style: ${s.session.history.current.clips[ci].caption_style.label()}"
+                    s.refresh_preview()
+                }
+            }
+        }
+        .ToggleTrackMute(tid) => apply_edit(mut s, .ToggleTrackMute(tid))
+        .ToggleTrackLock(tid) => apply_edit(mut s, .ToggleTrackLock(tid))
+        .ToggleTrackHidden(tid) => apply_edit(mut s, .ToggleTrackHidden(tid))
+        .ToggleTranscriptWord(wid) => apply_edit(mut s, .ToggleTranscriptWord(wid))
+        .CutFillerWords => {
+            apply_edit(mut s, .RemoveFillerWords)
+            s.push_toast("Transcript Cleaned", s.status.clone(), .Success)
+        }
+        .ZoomTimelineIn => {
+            s.session.zoom_px_per_sec = std.num.clamp(s.session.zoom_px_per_sec * 1.25, 24.0, 200.0)
+        }
+        .ZoomTimelineOut => {
+            s.session.zoom_px_per_sec = std.num.clamp(s.session.zoom_px_per_sec * 0.8, 24.0, 200.0)
+        }
+        .SetNewTitle(t) => s.new_title = t
+        .SetNewPreset(p) => s.new_preset = p
+        .ConfirmNewProject => {
+            let title = if s.new_title.trim().is_empty() { "Untitled Video" } else { s.new_title.trim() }
+            s.session = video_engine.Session.new_blank(title, s.new_preset, video_core.FrameRate.fps_30())
+            s.empty_mode = false
+            s.modal = .None
+            s.status = "Created project '$title'"
+            s.refresh_preview()
+        }
+        .LoadDemoProject => {
+            s.session = video_engine.Session.demo()
+            s.empty_mode = false
+            s.modal = .None
+            s.status = "Loaded studio demo project"
+            s.refresh_preview()
+        }
+        .SetExportPath(p) => {
+            s.export_settings.output_path = p
+            s.refresh_preview()
+        }
+        .SetExportCodec(c) => {
+            s.export_settings.codec = c
+            s.refresh_preview()
+        }
+        .SetExportPreset(w, h, fps) => {
+            s.export_settings.width = w
+            s.export_settings.height = h
+            s.export_settings.fps = fps
+            s.refresh_preview()
+        }
+        .RunExport => {
+            s.refresh_preview()
+            s.modal = .None
+            s.status = "Queued FFmpeg export to ${s.export_settings.output_path}"
+            s.push_toast("Export Planned", "${s.export_settings.output_path} (${s.export_settings.width}x${s.export_settings.height} @ ${s.export_settings.fps}fps)", .Success)
+        }
+        .DismissToast => {
+            s.toast_title = ""
+            s.toast_body = ""
+        }
+    }
+}
+
+impl ui.App<Msg> for Model {
+    fn draw(s: Model, mut v: ui.View<Msg>) {
+        draw_root(s, mut v)
+    }
+
+    fn on(mut s: Model, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        update_model(mut s, msg.clone())
+    }
+}

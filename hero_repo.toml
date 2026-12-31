@@ -1,0 +1,28 @@
+# hero_repo.toml — blood_video_director
+
+name              = "blood_video_director"
+display           = "Blood Video Director"
+description       = "Native non-linear video editor and headless OSchema RPC video engine in Blood (port of Concat)."
+status            = "construction"
+forge_org         = "blood_code"
+forge_repo        = "blood_video_director"
+forge_repo_branch = "development"
+
+[[services]]
+name           = "blood_video_director"
+path           = "services/blood_video_director"
+display        = "Blood Video Director"
+description    = "Headless frame-accurate non-linear video editing, multi-track timeline, transcript editing, captions/SRT, effects/transitions, and FFmpeg export over binary RPC."
+version        = "0.1.0"
+status         = "construction"
+prefix         = ""
+purpose        = ["rpc"]
+implementation = "other"
+sockets        = []
+dioxuswidgets  = []
+dependencies   = []
+
+[[services.binaries]]
+name        = "hvideo"
+server_args = ["--server"]
+description = "Headless binary RPC server (--server), service control commands, and video editing CLI."

@@ -1,0 +1,117 @@
+/// Shared in-memory multi-project session store for all `blood_video_director` OSchema RPC domains.
+namespace video_server
+
+pub const SERVICE_NAME: str = "blood_video_director"
+pub const SERVICE_VERSION: str = "0.1.0"
+
+pub struct WorkspaceState {
+    pub next_id: u64 = 1
+    pub sessions: Map<str, video_engine.Session> = Map.new()
+}
+
+pub fn WorkspaceState.new() -> WorkspaceState { WorkspaceState {} }
+
+pub shareable service VideoStore {
+    fn insert(move session: video_engine.Session) -> (str, video_server.project.ProjectInfo)
+    fn get_proj(id: str) -> Option<video_engine.Session>
+    fn put_proj(id: str, move session: video_engine.Session) -> bool
+    fn remove_proj(id: str) -> bool
+    fn list_projs() -> Vec<video_server.project.ProjectInfo>
+    fn stats() -> (u64, u64)
+}
+
+pub fn project_info_of(id: str, s: video_engine.Session) -> video_server.project.ProjectInfo {
+    let p = s.history.current
+    video_server.project.ProjectInfo {
+        project_id: id.clone()
+        title: p.title.clone()
+        path: s.path.clone() ?? ""
+        width: p.video.width
+        height: p.video.height
+        fps_label: p.video.fps.label()
+        duration_ms: p.duration_ms()
+        track_count: p.tracks.len()
+        clip_count: p.clips.len()
+        dirty: s.dirty
+        can_undo: s.history.can_undo()
+        can_redo: s.history.can_redo()
+    }
+}
+
+pub fn clip_info_of(c: video_doc.Clip) -> video_server.timeline.ClipInfo {
+    let kind_s = match c.kind {
+        .Video => "video"
+        .Audio => "audio"
+        .Image => "image"
+        .Title => "title"
+        .Caption => "caption"
+        .ColorCard => "color_card"
+    }
+    video_server.timeline.ClipInfo {
+        id: c.id.clone()
+        track_id: c.track_id.clone()
+        name: c.name.clone()
+        kind: kind_s
+        start_ms: c.start_ms
+        duration_ms: c.duration_ms
+        speed: c.speed
+        text: c.text.clone()
+        transition_in: c.transition_in.clone()
+        effect_count: c.effects.len()
+    }
+}
+
+pub fn require_caller() needs { rpcbin.Caller } fails { rpcbin.Fault } {
+    let who = rpcbin.Caller.who()
+    if !who.box && who.user_key.is_none() && !who.admin {
+        fail rpcbin.declared(0, "unauthorized caller", .None)
+    }
+}
+
+pub layer VideoStore.Memory(mu: std.sync.Mutex<WorkspaceState>): VideoStore {
+    fn insert(move session: video_engine.Session) -> (str, video_server.project.ProjectInfo) {
+        std.sync.Mutex.with(mu) { mut st =>
+            let id = "proj_${st.next_id}"
+            st.next_id += 1
+            let info = project_info_of(id, session)
+            st.sessions.insert(id.clone(), move session)
+            (id, info)
+        }
+    }
+    fn get_proj(id: str) -> Option<video_engine.Session> {
+        std.sync.Mutex.with(mu) { mut st => st.sessions.lookup(id) }
+    }
+    fn put_proj(id: str, move session: video_engine.Session) -> bool {
+        std.sync.Mutex.with(mu) { mut st =>
+            if !st.sessions.contains(id) { return false }
+            st.sessions.insert(id.clone(), move session)
+            true
+        }
+    }
+    fn remove_proj(id: str) -> bool {
+        std.sync.Mutex.with(mu) { mut st => st.sessions.remove(id).is_some() }
+    }
+    fn list_projs() -> Vec<video_server.project.ProjectInfo> {
+        std.sync.Mutex.with(mu) { mut st =>
+            let out: Vec<video_server.project.ProjectInfo> = []
+            for k in st.sessions.keys_view() {
+                if st.sessions.lookup(k) is .Some(s) {
+                    out.push(project_info_of(k, s))
+                }
+            }
+            out
+        }
+    }
+    fn stats() -> (u64, u64) {
+        std.sync.Mutex.with(mu) { mut st =>
+            let projs = st.sessions.len()
+            let clips: u64 = 0
+            for k in st.sessions.keys_view() {
+                if st.sessions.lookup(k) is .Some(s) {
+                    clips += s.history.current.clips.len()
+                }
+            }
+            (projs, clips)
+        }
+    }
+}

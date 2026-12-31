@@ -1,0 +1,9 @@
+/// `video_media`: FFmpeg / ffprobe media probing and timeline export command builder with effect-driven `.Live` and `.Preview` layers.
+Package {
+    name: "video_media"
+    deps: [
+        Dep { name: "video_core", source: .Path { path: "../video_core" } }
+        Dep { name: "video_effects", source: .Path { path: "../video_effects" } }
+        Dep { name: "video_doc", source: .Path { path: "../video_doc" } }
+    ]
+}

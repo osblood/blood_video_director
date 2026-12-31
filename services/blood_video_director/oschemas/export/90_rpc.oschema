@@ -1,0 +1,40 @@
+# blood_video_director.export — FFmpeg export planning/execution and preview frame rendering
+
+Failed = {
+  code: str
+  message: str
+}
+
+ExportRequest = {
+  project_id: str
+  output_path: str
+  width: u32
+  height: u32
+  fps: u32
+  codec: str
+  dry_run: bool
+}
+
+ExportReply = {
+  ok: bool
+  output_path: str
+  command: str
+  message: str
+}
+
+FrameRequest = {
+  project_id: str
+  time_ms: i64
+  width: u32
+  height: u32
+  output_ppm: str
+}
+
+service ExportService {
+  version: "0.1.0"
+  description: "Plan or run FFmpeg video exports and render preview frames."
+  auth: enforced
+
+  export_video(request: ExportRequest) -> ExportReply error: Failed @auth("video.export") # plan or execute an FFmpeg export for a project
+  render_frame(request: FrameRequest)  -> str         error: Failed @auth("video.export") # composite a preview frame at time_ms and write PPM
+}
