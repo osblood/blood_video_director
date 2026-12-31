@@ -497,6 +497,21 @@ pub fn write_focus_dock_request_to(dock_dir: str, app_name: str) -> str needs { 
     ""
 }
 
+/// Write the focus dock request and quit cleanly if it succeeds; otherwise keep the window open with a warning toast.
+pub fn complete_dock_back(mut s: Model, dock_dir: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock } {
+    if !std.mem.replace(mut s.dock_back_pending, false) { return }
+    let err = write_focus_dock_request_to(dock_dir, "Blood Video Director")
+    if err.is_empty() {
+        s.should_quit = true
+        cmds.quit()
+    } else {
+        s.should_quit = false
+        s.toast_title = "Dock Request"
+        s.toast_body = err
+        s.toast_color = .Warning
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
         let args = std.os.args()
@@ -573,22 +588,9 @@ pub fn main() -> u8 {
             watch,
             mut model,
             { s, mut v => ui.App.draw(s, mut v) },
-            { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
+            { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); complete_dock_back(mut s, dock_dir, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = process_io(mut s)
-                if std.mem.replace(mut s.dock_back_pending, false) {
-                    let err = write_focus_dock_request_to(dock_dir, "Blood Video Director")
-                    if err.is_empty() {
-                        s.toast_title = "Blood OS"
-                        s.toast_body = "Returned focus to Blood Navigator"
-                        s.toast_color = .Success
-                    } else {
-                        s.toast_title = "Dock Request"
-                        s.toast_body = err
-                        s.toast_color = .Warning
-                    }
-                    changed = true
-                }
                 if shade.turn(s.dark) is .Some(_) { let more = ui.Cmds.new<Msg>(); ui.App.on(mut s, Msg.ToggleTheme, mut more); changed = true }
                 if news.w > 0.0 && (news.w != s.win_w || news.h != s.win_h) {
                     s.win_w = news.w

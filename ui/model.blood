@@ -211,6 +211,7 @@ pub struct Model {
     pub asset_thumbs: Vec<AssetThumb> = []
     pub dock_enabled: bool = false
     pub dock_back_pending: bool = false
+    pub should_quit: bool = false
     pub pending_slots: Vec<TexSlot> = []
     pub release_images: Vec<ui.ImageId> = []
     pub preview_dirty: bool = true
@@ -415,6 +416,7 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         }
         .DockBack => {
             s.dock_back_pending = true
+            s.should_quit = true
         }
         .ToggleGuides => {
             s.show_guides = !s.show_guides

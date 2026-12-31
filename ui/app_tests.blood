@@ -73,14 +73,17 @@ test "dock_back button appears when dock_enabled and writes focus dock request" 
     assert h.find("root/root_stack/workspace/header/dock_back").is_some()
     assert h.click("root/root_stack/workspace/header/dock_back/action")
     h.redraw()
-    assert h.model.dock_back_pending
+    assert h.model.dock_back_pending && h.model.should_quit
 
     provide { std.sys.Host } {
         let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
         let dock_dir = "$var_dir/navigator/test_video_dock"
         if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? }
         defer { try { if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $dock_dir: $kind") } }
-        assert write_focus_dock_request_to(dock_dir, "Blood Video Director") == ""
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        complete_dock_back(mut h.model, dock_dir, mut cmds)
+        assert !h.model.dock_back_pending && h.model.should_quit
+        assert h.model.toast_body.is_empty()
         let entries = std.sys.Fs.list(dock_dir)?
         assert entries.len() == 1 && entries[0].name.ends_with(".json")
         let body = std.sys.Fs.read_text(std.path.join(dock_dir, entries[0].name))?
