@@ -1,5 +1,19 @@
-/// Hostless PoraUI harness tests for `hvideo_ui` across workflows, themes, and modals.
+/// Hostless PoraUI harness tests for `hvideo_ui` across playback, editing, themes, and modals.
 namespace hvideo_ui
+
+test "play button toggles live playback and advances playhead" {
+    let m = Model.demo(true)
+    let start_ms = m.session.playhead_ms
+    let h = poraui.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, true)
+    h.redraw()
+    assert !h.model.session.playing
+    assert h.click("root/root_stack/workspace/main_split/monitor_col/transport/tr_play")
+    h.redraw()
+    assert h.model.session.playing
+    h.model.advance_playback(100)
+    assert h.model.session.playhead_ms == start_ms + 100
+    assert h.model.preview_dirty
+}
 
 test "split clip, undo, redo, and theme toggle in harness" {
     let m = Model.demo(true)

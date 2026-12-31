@@ -28,12 +28,12 @@ pub struct MediaError {
 }
 
 /// Build the full FFmpeg argument vector to export `proj` with `settings`.
-/// Works cleanly for both real media clips and synthetic/demo timelines.
-pub fn build_ffmpeg_export_args(proj: video_doc.Project, settings: video_doc.ExportSettings) -> Vec<str> {
+/// If `real_input` is `.Some(path)`, encodes that real media file with color grade & effects;
+/// otherwise synthesizes a playable demo stream (`lavfi`) with the project's duration and effects.
+pub fn build_ffmpeg_export_args_for(proj: video_doc.Project, settings: video_doc.ExportSettings, real_input: Option<str>) -> Vec<str> {
     let args: Vec<str> = ["-y"]
     let dur_s = (if proj.duration_ms() > 0 { proj.duration_ms() } else { 3000i64 }).to_f64() / 1000.0
 
-    // Collect real video inputs if present; otherwise synthesize a color testsrc matching project duration
     let video_clips: Vec<video_doc.Clip> = []
     for c in proj.clips {
         if c.kind == .Video || c.kind == .Image {
@@ -41,30 +41,29 @@ pub fn build_ffmpeg_export_args(proj: video_doc.Project, settings: video_doc.Exp
         }
     }
 
-    if video_clips.is_empty() {
+    if real_input is .Some(input_path) {
+        args.push("-i")
+        args.push(input_path.clone())
+        let scale = "scale=${settings.width}:${settings.height}:force_original_aspect_ratio=decrease,pad=${settings.width}:${settings.height}:(ow-iw)/2:(oh-ih)/2"
+        let full_vf = if !video_clips.is_empty() {
+            let vf = video_effects.build_ffmpeg_vf(video_clips[0].grade, video_clips[0].effects.view_of())
+            if vf.is_empty() { scale } else { "$scale,$vf" }
+        } else {
+            scale
+        }
+        args.push("-vf")
+        args.push(full_vf)
+    } else {
         args.push("-f")
         args.push("lavfi")
         args.push("-i")
-        args.push("color=c=0x0B0D12:s=${settings.width}x${settings.height}:r=${settings.fps}:d=$dur_s")
-    } else {
-        let primary = video_clips[0]
-        let input_path = ""
-        if proj.find_asset_idx(primary.asset_id) is .Some(ai) {
-            input_path = proj.assets[ai].path.clone()
-        }
-        if input_path.is_empty() {
-            args.push("-f")
-            args.push("lavfi")
-            args.push("-i")
-            args.push("color=c=0x162033:s=${settings.width}x${settings.height}:r=${settings.fps}:d=$dur_s")
-        } else {
-            args.push("-i")
-            args.push(input_path)
-            let vf = video_effects.build_ffmpeg_vf(primary.grade, primary.effects.view_of())
-            let scale = "scale=${settings.width}:${settings.height}:force_original_aspect_ratio=decrease,pad=${settings.width}:${settings.height}:(ow-iw)/2:(oh-ih)/2"
-            let full_vf = if vf.is_empty() { scale } else { "$scale,$vf" }
-            args.push("-vf")
-            args.push(full_vf)
+        args.push("testsrc2=s=${settings.width}x${settings.height}:r=${settings.fps}:d=$dur_s")
+        if !video_clips.is_empty() {
+            let vf = video_effects.build_ffmpeg_vf(video_clips[0].grade, video_clips[0].effects.view_of())
+            if !vf.is_empty() {
+                args.push("-vf")
+                args.push(vf)
+            }
         }
     }
 
@@ -86,6 +85,49 @@ pub fn build_ffmpeg_export_args(proj: video_doc.Project, settings: video_doc.Exp
     args.push("+faststart")
     args.push(settings.output_path.clone())
     args
+}
+
+/// Build the full FFmpeg argument vector to export `proj` with `settings`.
+pub fn build_ffmpeg_export_args(proj: video_doc.Project, settings: video_doc.ExportSettings) -> Vec<str> {
+    let real_input: Option<str> = .None
+    for c in proj.clips {
+        if c.kind == .Video || c.kind == .Image {
+            if proj.find_asset_idx(c.asset_id) is .Some(ai) {
+                if !proj.assets[ai].path.is_empty() {
+                    real_input = .Some(proj.assets[ai].path.clone())
+                    break
+                }
+            }
+        }
+    }
+    build_ffmpeg_export_args_for(proj, settings, real_input)
+}
+
+/// Decode a single RGBA frame (`width x height`) from a real media file on disk at `time_ms` via `ffmpeg`.
+pub fn decode_frame_rgba(path: str, time_ms: i64, width: u32, height: u32) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let secs = (if time_ms < 0 { 0i64 } else { time_ms }).to_f64() / 1000.0
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args.push("-v")
+    cmd.args.push("error")
+    cmd.args.push("-ss")
+    cmd.args.push("$secs")
+    cmd.args.push("-i")
+    cmd.args.push(path.clone())
+    cmd.args.push("-frames:v")
+    cmd.args.push("1")
+    cmd.args.push("-vf")
+    cmd.args.push("scale=$width:$height:force_original_aspect_ratio=decrease,pad=$width:$height:(ow-iw)/2:(oh-ih)/2")
+    cmd.args.push("-f")
+    cmd.args.push("rawvideo")
+    cmd.args.push("-pix_fmt")
+    cmd.args.push("rgba")
+    cmd.args.push("pipe:1")
+    let need = width.to_u64() * height.to_u64() * 4
+    let out = std.sys.run_bytes(cmd, need + 4096) catch { _ => return .None }
+    if out.stdout.len() == need {
+        return .Some(out.stdout)
+    }
+    .None
 }
 
 /// Probe a media file on disk using `ffprobe` (if installed).
@@ -125,9 +167,9 @@ pub fn probe_file_live(path: str) -> ProbeInfo needs { std.sys.Process } fails {
     info
 }
 
-/// Run an FFmpeg export command on disk (or return the planned command on dry-run).
-pub fn run_export_live(proj: video_doc.Project, settings: video_doc.ExportSettings, dry_run: bool) -> ExportResult needs { std.sys.Process } {
-    let args = build_ffmpeg_export_args(proj, settings)
+/// Run an FFmpeg export command on disk (falling back to `lavfi` testsrc if demo paths are virtual).
+pub fn run_export_live_checked(proj: video_doc.Project, settings: video_doc.ExportSettings, real_input: Option<str>, dry_run: bool) -> ExportResult needs { std.sys.Process } {
+    let args = build_ffmpeg_export_args_for(proj, settings, real_input)
     if dry_run {
         return ExportResult {
             ok: true
@@ -151,7 +193,23 @@ pub fn run_export_live(proj: video_doc.Project, settings: video_doc.ExportSettin
             ok: false
             output_path: settings.output_path.clone()
             ffmpeg_args: args
-            message: "FFmpeg export failed (check that input media files exist on disk)"
+            message: "FFmpeg export failed (ensure ffmpeg is installed and output folder is writable)"
         }
     }
+}
+
+/// Run an FFmpeg export command on disk (or return the planned command on dry-run).
+pub fn run_export_live(proj: video_doc.Project, settings: video_doc.ExportSettings, dry_run: bool) -> ExportResult needs { std.sys.Process } {
+    let real_input: Option<str> = .None
+    for c in proj.clips {
+        if c.kind == .Video || c.kind == .Image {
+            if proj.find_asset_idx(c.asset_id) is .Some(ai) {
+                if !proj.assets[ai].path.is_empty() {
+                    real_input = .Some(proj.assets[ai].path.clone())
+                    break
+                }
+            }
+        }
+    }
+    run_export_live_checked(proj, settings, real_input, dry_run)
 }

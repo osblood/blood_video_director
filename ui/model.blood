@@ -22,8 +22,22 @@ pub enum InspectorTab {
 pub enum ModalKind {
     None
     NewProject
+    ImportMedia
     Export
     Shortcuts
+}
+
+pub struct DirItem {
+    pub name: str = ""
+    pub full_path: str = ""
+    pub is_dir: bool = false
+    pub tag: str = ""
+}
+
+pub enum PendingIo {
+    ListDir(str)
+    ImportFile(str)
+    ExportVideo(video_doc.ExportSettings)
 }
 
 pub enum Msg {
@@ -39,7 +53,9 @@ pub enum Msg {
     OpenModal(ModalKind)
     CloseModal
     TogglePlay
+    TickPlay(i64)
     SeekMs(i64)
+    ScrubSeconds(f32)
     StepFrames(i64)
     JumpCut(bool)
     GoHome
@@ -80,6 +96,12 @@ pub enum Msg {
     SetNewPreset(video_core.AspectPreset)
     ConfirmNewProject
     LoadDemoProject
+    OpenImport
+    BrowseDir(str)
+    BrowseUp
+    SetImportPath(str)
+    ImportFile(str)
+    ConfirmImportPath
     SetExportPath(str)
     SetExportCodec(video_doc.VideoCodec)
     SetExportPreset(u32, u32, u32)
@@ -98,9 +120,15 @@ pub struct Model {
     pub modal: ModalKind = .None
     pub new_title: str = "My Video Cut"
     pub new_preset: video_core.AspectPreset = .Landscape1080p
+    pub home: str = ""
+    pub current_dir: str = "."
+    pub dir_entries: Vec<DirItem> = []
+    pub dir_error: str = ""
+    pub import_path: str = ""
     pub export_settings: video_doc.ExportSettings = video_doc.ExportSettings {}
     pub export_preview_cmd: str = ""
-    pub status: str = "Ready — 14.0s timeline loaded"
+    pub pending_io: Option<PendingIo> = .None
+    pub status: str = "Press Play (Space) or scrub the slider to preview"
     pub toast_title: str = ""
     pub toast_body: str = ""
     pub toast_color: poraui.core.Color = .Accent
@@ -108,6 +136,7 @@ pub struct Model {
     pub monitor_image: ui.ImageId = ui.ImageId.none()
     pub release_images: Vec<ui.ImageId> = []
     pub preview_dirty: bool = true
+    pub last_tick_ns: u64 = 0
     pub win_w: f32 = 1280.0
     pub win_h: f32 = 820.0
 }
@@ -211,6 +240,16 @@ pub fn Model.refresh_preview(mut m: Model) {
     m.export_preview_cmd = "ffmpeg ${std.text.join(args, " ")}"
 }
 
+pub fn Model.advance_playback(mut m: Model, dt_ms: i64) {
+    if !m.session.playing || dt_ms <= 0 { return }
+    let dur = m.session.history.current.duration_ms()
+    let max_t = if dur > 0 { dur } else { 10000i64 }
+    let next = m.session.playhead_ms + dt_ms
+    m.session.playhead_ms = if next >= max_t { 0i64 } else { next }
+    m.preview_frame = m.session.render_preview(480, 270)
+    m.preview_dirty = true
+}
+
 pub fn Model.push_toast(mut m: Model, title: str, body: str, color: poraui.core.Color) {
     m.toast_title = title.clone()
     m.toast_body = body.clone()
@@ -254,6 +293,16 @@ priv fn next_caption_style(st: video_effects.CaptionStyle) -> video_effects.Capt
     }
 }
 
+priv fn parent_dir(dir: str) -> str {
+    let trimmed = if dir.ends_with("/") && dir.len() > 1 { dir[0..dir.len() - 1].clone() } else { dir.clone() }
+    let parts = trimmed.split("/")
+    if parts.len() <= 1 { return "/" }
+    let keep: Vec<str> = []
+    for i in 0..(parts.len() - 1) { keep.push(parts[i].clone()) }
+    let joined = std.text.join(keep, "/")
+    if joined.is_empty() { "/" } else { joined }
+}
+
 priv fn update_model(mut s: Model, move msg: Msg) {
     match move msg {
         .Noop => ()
@@ -277,24 +326,40 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .ToggleSnapping => apply_edit(mut s, .ToggleSnapping)
         .ToggleRazor => {
             s.razor_mode = !s.razor_mode
-            s.status = if s.razor_mode { "Razor split tool active (B)" } else { "Selection tool active" }
+            s.status = if s.razor_mode { "Razor split tool active (click a clip to split)" } else { "Selection tool active" }
         }
         .SelectLeftTab(tab) => s.left_tab = tab
         .SelectInspectorTab(tab) => s.inspector_tab = tab
         .OpenModal(mk) => {
             s.modal = mk
             if mk == .Export { s.refresh_preview() }
+            if mk == .ImportMedia { s.pending_io = .Some(.ListDir(s.current_dir.clone())) }
         }
         .CloseModal => s.modal = .None
         .TogglePlay => {
             s.session.playing = !s.session.playing
-            s.status = if s.session.playing { "Playing" } else { "Paused" }
+            s.last_tick_ns = 0
+            if s.session.playing {
+                let dur = s.session.history.current.duration_ms()
+                if dur > 0 && s.session.playhead_ms >= dur - 50 { s.session.playhead_ms = 0 }
+                s.status = "Playing timeline..."
+            } else {
+                s.status = "Paused at ${video_core.format_timecode(s.session.playhead_ms, s.session.history.current.video.fps)}"
+            }
+            s.refresh_preview()
         }
+        .TickPlay(dt_ms) => s.advance_playback(dt_ms)
         .SeekMs(ms) => {
             s.session.seek_ms(ms)
             s.refresh_preview()
         }
+        .ScrubSeconds(secs) => {
+            let ms = (secs.to_f64() * 1000.0).to_i64()
+            s.session.seek_ms(ms)
+            s.refresh_preview()
+        }
         .StepFrames(d) => {
+            s.session.playing = false
             s.session.step_frames(d)
             s.refresh_preview()
         }
@@ -498,6 +563,33 @@ priv fn update_model(mut s: Model, move msg: Msg) {
             s.status = "Loaded studio demo project"
             s.refresh_preview()
         }
+        .OpenImport => {
+            s.modal = .ImportMedia
+            s.pending_io = .Some(.ListDir(s.current_dir.clone()))
+        }
+        .BrowseDir(dir) => {
+            s.current_dir = dir.clone()
+            s.pending_io = .Some(.ListDir(dir))
+        }
+        .BrowseUp => {
+            let up = parent_dir(s.current_dir)
+            s.current_dir = up.clone()
+            s.pending_io = .Some(.ListDir(up))
+        }
+        .SetImportPath(p) => s.import_path = p
+        .ImportFile(p) => {
+            s.modal = .None
+            s.pending_io = .Some(.ImportFile(p))
+            s.status = "Importing media..."
+        }
+        .ConfirmImportPath => {
+            let p = s.import_path.trim()
+            if !p.is_empty() {
+                s.modal = .None
+                s.pending_io = .Some(.ImportFile(p))
+                s.status = "Importing media..."
+            }
+        }
         .SetExportPath(p) => {
             s.export_settings.output_path = p
             s.refresh_preview()
@@ -515,8 +607,8 @@ priv fn update_model(mut s: Model, move msg: Msg) {
         .RunExport => {
             s.refresh_preview()
             s.modal = .None
-            s.status = "Queued FFmpeg export to ${s.export_settings.output_path}"
-            s.push_toast("Export Planned", "${s.export_settings.output_path} (${s.export_settings.width}x${s.export_settings.height} @ ${s.export_settings.fps}fps)", .Success)
+            s.pending_io = .Some(.ExportVideo(s.export_settings.clone()))
+            s.status = "Exporting ${s.export_settings.output_path} via FFmpeg..."
         }
         .DismissToast => {
             s.toast_title = ""

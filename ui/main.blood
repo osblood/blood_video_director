@@ -1,4 +1,5 @@
-/// Entry point for `hvideo_ui`: native GPU PoraUI desktop video editor, headless PNG scene capture, and `--debug` live inspection.
+/// Entry point for `hvideo_ui`: native GPU PoraUI desktop video editor, real-time 30fps playback,
+/// real FFmpeg/ffprobe import & export, headless PNG scene capture, and `--debug` live inspection.
 namespace hvideo_ui
 
 const SCENES: [str; 8] = ["editor", "empty", "effects", "transcript", "color", "export_modal", "new_modal", "shortcuts_modal"]
@@ -37,6 +38,136 @@ priv fn first_positional_file(args: [str]) -> Option<str> {
         i += 1
     }
     .None
+}
+
+priv fn media_tag_for(name: str) -> Option<(str, video_doc.ClipKind)> {
+    let low = std.text.ascii_lower_str(name)
+    if low.ends_with(".mp4") || low.ends_with(".mov") || low.ends_with(".mkv") || low.ends_with(".webm") || low.ends_with(".avi") || low.ends_with(".m4v") {
+        return .Some(("VIDEO", .Video))
+    }
+    if low.ends_with(".wav") || low.ends_with(".mp3") || low.ends_with(".m4a") || low.ends_with(".aac") || low.ends_with(".flac") || low.ends_with(".ogg") {
+        return .Some(("AUDIO", .Audio))
+    }
+    if low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp") {
+        return .Some(("IMAGE", .Image))
+    }
+    .None
+}
+
+priv fn join_path(dir: str, name: str) -> str {
+    if dir == "." || dir.is_empty() { return name.clone() }
+    if dir.ends_with("/") { return "$dir$name" }
+    "$dir/$name"
+}
+
+priv fn basename_of(path: str) -> str {
+    let parts = path.split("/")
+    if parts.is_empty() { return path.clone() }
+    parts[parts.len() - 1].clone()
+}
+
+priv fn read_media_dir(dir: str) -> (Vec<DirItem>, str) needs { std.sys.Fs } {
+    let folders: Vec<DirItem> = []
+    let files: Vec<DirItem> = []
+    let raw = std.sys.Fs.list(dir) catch { e => return ([], "Cannot read folder: ${e.kind}") }
+    for e in raw {
+        if e.name.starts_with(".") { continue }
+        if e.kind == .Dir {
+            folders.push(DirItem { name: e.name.clone(), full_path: join_path(dir, e.name), is_dir: true, tag: "DIR" })
+        } else if media_tag_for(e.name) is .Some((tag, _)) {
+            files.push(DirItem { name: e.name.clone(), full_path: join_path(dir, e.name), is_dir: false, tag: tag })
+        }
+    }
+    folders.sort_by_key { x => std.text.ascii_lower_str(x.name) }
+    files.sort_by_key { x => std.text.ascii_lower_str(x.name) }
+    for f in files { folders.push(f.clone()) }
+    (move folders, "")
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+/// If the active video clip under the playhead points to a real file on disk, decode its actual RGBA frame via `ffmpeg`.
+priv fn try_decode_real_frame(mut s: Model) needs { std.sys.Fs, std.sys.Process } {
+    let proj = s.session.history.current
+    let t = s.session.playhead_ms
+    for c in proj.clips {
+        if (c.kind == .Video || c.kind == .Image) && t >= c.start_ms && t < c.end_ms() {
+            if proj.find_asset_idx(c.asset_id) is .Some(ai) {
+                let p = proj.assets[ai].path.clone()
+                if !p.is_empty() && file_exists(p) {
+                    let src_ms = c.source_in_ms + ((t - c.start_ms).to_f64() * c.speed).to_i64()
+                    if video_media.decode_frame_rgba(p, src_ms, 480u32, 270u32) is .Some(px) {
+                        s.preview_frame = video_render.FrameRGBA { width: 480u32, height: 270u32, pixels: move px }
+                    }
+                    return
+                }
+            }
+        }
+    }
+}
+
+priv fn process_io(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let .Some(task) = std.mem.take(mut s.pending_io) else { return false }
+    match move task {
+        .ListDir(dir) => {
+            let (entries, err) = read_media_dir(dir)
+            s.dir_entries = move entries
+            s.dir_error = err
+        }
+        .ImportFile(path) => {
+            let name = basename_of(path)
+            let kind = if media_tag_for(name) is .Some((_, k)) { k } else { video_doc.ClipKind.Video }
+            let probe = video_media.probe_file_live(path) catch { video_media.MediaError { .. } => video_media.ProbeInfo { path: path.clone(), duration_ms: 5000, width: 1920, height: 1080, fps_num: 30, fps_den: 1 } }
+            let aid = s.session.history.current.mint_id("m")
+            let asset = video_doc.MediaAsset {
+                id: aid.clone()
+                name: name.clone()
+                path: path.clone()
+                kind: kind
+                duration_ms: if probe.duration_ms > 200 { probe.duration_ms } else { 5000i64 }
+                width: probe.width
+                height: probe.height
+                fps_num: probe.fps_num
+                fps_den: probe.fps_den
+                has_audio: probe.has_audio
+                accent_hue: 215
+            }
+            let _ = s.session.apply(.ImportAsset(asset)) catch { e => { s.status = e.message.clone(); e.message } }
+            let tid = if kind == .Audio { "t_a1" } else { "t_v1" }
+            let start = s.session.history.current.duration_ms()
+            let _ = s.session.apply(.AddClip { track_id: tid, asset_id: aid, start_ms: start, duration_ms: 0 }) catch { e => { s.status = e.message.clone(); e.message } }
+            s.empty_mode = false
+            s.session.seek_ms(start)
+            s.refresh_preview()
+            try_decode_real_frame(mut s)
+            s.status = "Imported $name (${probe.width}x${probe.height})"
+            s.push_toast("Imported Media", "$name added to timeline", .Success)
+        }
+        .ExportVideo(settings) => {
+            let real_input: Option<str> = .None
+            for c in s.session.history.current.clips {
+                if c.kind == .Video || c.kind == .Image {
+                    if s.session.history.current.find_asset_idx(c.asset_id) is .Some(ai) {
+                        let p = s.session.history.current.assets[ai].path.clone()
+                        if !p.is_empty() && file_exists(p) {
+                            real_input = .Some(p)
+                            break
+                        }
+                    }
+                }
+            }
+            let res = video_media.run_export_live_checked(s.session.history.current, settings, real_input, false)
+            s.status = res.message.clone()
+            s.push_toast(
+                if res.ok { "Export Complete" } else { "Export Failed" },
+                res.message,
+                if res.ok { .Success } else { .Danger },
+            )
+        }
+    }
+    true
 }
 
 /// Render a deterministic headless PNG snapshot with live GPU-uploaded video monitor frame.
@@ -129,6 +260,8 @@ pub fn main() -> u8 {
         } else {
             Model.demo(true)
         }
+        model.home = std.sys.Env.var("HOME") ?? ""
+        if !model.home.is_empty() { model.current_dir = model.home.clone() }
 
         ui_debug.run_with_window(
             "Blood Video Director",
@@ -140,11 +273,26 @@ pub fn main() -> u8 {
             { s, mut v => ui.App.draw(s, mut v) },
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
-                let changed = false
+                let changed = process_io(mut s)
                 if news.w > 0.0 && (news.w != s.win_w || news.h != s.win_h) {
                     s.win_w = news.w
                     s.win_h = news.h
                     changed = true
+                }
+                // Live 30fps wall-clock playback loop
+                if s.session.playing {
+                    let now = std.perf.now_ns()
+                    if s.last_tick_ns == 0 {
+                        s.last_tick_ns = now
+                    } else if now > s.last_tick_ns {
+                        let dt_ms = ((now - s.last_tick_ns) / 1000000u64).to_i64()
+                        if dt_ms >= 33 {
+                            s.last_tick_ns = now
+                            s.advance_playback(dt_ms)
+                            try_decode_real_frame(mut s)
+                            changed = true
+                        }
+                    }
                 }
                 if !news.images.is_empty() {
                     if !s.monitor_image.is_none() { s.release_images.push(s.monitor_image) }
@@ -157,6 +305,7 @@ pub fn main() -> u8 {
                 }
                 if s.preview_dirty && !s.empty_mode && !s.preview_frame.pixels.is_empty() {
                     s.preview_dirty = false
+                    try_decode_real_frame(mut s)
                     wish.images.push(ui_debug.Pixels {
                         wide: s.preview_frame.width.to_u64()
                         high: s.preview_frame.height.to_u64()

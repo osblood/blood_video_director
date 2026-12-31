@@ -59,6 +59,7 @@ priv fn draw_header(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("hdr_gap", .Fill, .Hug)
 
+        poraui.button(mut v, "btn_import", "Import", t, sbtn(.Secondary, .Some(.FolderOpen)), .OpenImport)
         poraui.button(mut v, "btn_new", "New", t, sbtn(.Ghost, .Some(.FilePlus)), .OpenModal(.NewProject))
         poraui.separator(mut v, "sep_u", .Vertical, t)
         poraui.button(mut v, "btn_undo", "Undo", t, ibtn(.Ghost, .Undo2, !s.session.history.can_undo()), .Undo)
@@ -96,6 +97,7 @@ priv fn draw_left_panel(s: Model, mut v: ui.View<Msg>) {
             v.col("left_body", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
                 match s.left_tab {
                     .Media => {
+                        poraui.button(mut v, "bin_import_btn", "Import Video / Audio...", t, sbtn(.Primary, .Some(.FolderOpen), true), .OpenImport)
                         panel_title(mut v, "media_hdr", "PROJECT MEDIA BIN (${s.session.history.current.assets.len()})", t)
                         for a in s.session.history.current.assets {
                             let kind_tag = match a.kind {
@@ -179,7 +181,7 @@ priv fn draw_left_panel(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-// --- Center Video Monitor + Transport Bar ---
+// --- Center Video Monitor + Scrubber + Transport Bar ---
 
 priv fn active_caption_text(s: Model) -> str {
     let t = s.session.playhead_ms
@@ -204,17 +206,25 @@ priv fn active_title_text(s: Model) -> str {
 priv fn draw_monitor(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let proj = s.session.history.current
+    let dur_ms = if proj.duration_ms() > 0 { proj.duration_ms() } else { 10000i64 }
     let stage_st = v.style(ui.Style { bg: .Some(poraui.ink(t.background)) })
     v.col(
         "monitor_col",
-        ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 10.0, align: .Center, style: stage_st },
+        ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0, align: .Center, style: stage_st },
     ) { mut v =>
         v.row("mon_info", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
             poraui.chip(mut v, "res_chip", "${proj.video.width}x${proj.video.height}", t, poraui.Chip { color: .Default, size: .Sm })
             poraui.chip(mut v, "fps_chip", proj.video.fps.label(), t, poraui.Chip { color: .Accent, size: .Sm })
+            poraui.chip(
+                mut v,
+                "play_state_chip",
+                if s.session.playing { "PLAYING" } else { "PAUSED" },
+                t,
+                poraui.Chip { color: if s.session.playing { .Success } else { .Default }, size: .Sm },
+            )
             v.spacer("mon_sp", .Fill, .Hug)
             let tc = video_core.format_timecode(s.session.playhead_ms, proj.video.fps)
-            let dur = video_core.format_timecode(proj.duration_ms(), proj.video.fps)
+            let dur = video_core.format_timecode(dur_ms, proj.video.fps)
             poraui.typography(mut v, "mon_tc", t, poraui.Typography { expression: "$tc / $dur" })
         }
 
@@ -228,10 +238,10 @@ priv fn draw_monitor(s: Model, mut v: ui.View<Msg>) {
                 poraui.chip(mut v, "ov_title", "TITLE: $title_ov", t, poraui.Chip { color: .Warning, size: .Sm })
             }
             if !s.monitor_image.is_none() {
-                v.image("monitor_img", ui.Size { w: 560.0, h: 315.0 }, s.monitor_image)
+                v.image("monitor_img", ui.Size { w: 520.0, h: 292.0 }, s.monitor_image)
             } else {
                 let placeholder_st = v.style(ui.Style { bg: .Some(rgb(22u8, 28u8, 42u8)), radius: 8.0 })
-                v.col("monitor_fallback", ui.Box { w: .Fixed(560.0), h: .Fixed(315.0), align: .Center, justify: .Center, gap: 6.0, style: placeholder_st }) { mut v =>
+                v.col("monitor_fallback", ui.Box { w: .Fixed(520.0), h: .Fixed(292.0), align: .Center, justify: .Center, gap: 6.0, style: placeholder_st }) { mut v =>
                     poraui.pora_icon(mut v, "mon_icon", .Film, 36.0, t.accent, "")
                     body_text(mut v, "mon_lbl", "Preview Monitor • ${proj.video.width}x${proj.video.height}", t)
                 }
@@ -242,10 +252,24 @@ priv fn draw_monitor(s: Model, mut v: ui.View<Msg>) {
             }
         }
 
+        // Smooth Playhead Scrubber Slider
+        let cur_s = (s.session.playhead_ms.to_f64() / 1000.0).to_f32()
+        let max_s = (dur_ms.to_f64() / 1000.0).to_f32()
+        poraui.slider(
+            mut v,
+            "playhead_scrub",
+            "Playhead (s)",
+            cur_s,
+            t,
+            poraui.Slider { min: 0.0, max: max_s, step: 0.05 },
+            { secs => .ScrubSeconds(secs) },
+        )
+
+        // Transport bar
         let tr_st = v.style(ui.Style { bg: .Some(poraui.ink(t.surface)), radius: 10.0 })
         v.row(
             "transport",
-            ui.Box { w: .Fill, h: .Fixed(42.0), pad: ui.Insets.xy(12.0, 0.0), align: .Center, justify: .Center, gap: 6.0, style: tr_st },
+            ui.Box { w: .Fill, h: .Fixed(40.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .Center, gap: 6.0, style: tr_st },
         ) { mut v =>
             poraui.button(mut v, "tr_home", "Start", t, ibtn(.Ghost, .SkipBack), .GoHome)
             poraui.button(mut v, "tr_prev", "Prev Cut", t, sbtn(.Ghost), .JumpCut(false))
@@ -380,8 +404,7 @@ priv fn draw_inspector(s: Model, mut v: ui.View<Msg>) {
 
 // --- Bottom Multi-Track Timeline ---
 
-priv fn clip_bg_color(kind: video_doc.ClipKind, selected: bool) -> ui.Color {
-    if selected { return rgb(37u8, 99u8, 235u8) }
+priv fn clip_bg_color(kind: video_doc.ClipKind) -> ui.Color {
     match kind {
         .Video => rgb(42u8, 66u8, 108u8)
         .Audio => rgb(34u8, 96u8, 86u8)
@@ -439,12 +462,13 @@ priv fn draw_timeline(s: Model, mut v: ui.View<Msg>) {
                             for c in proj.clips {
                                 if c.track_id != tr.id { continue }
                                 let sel = s.session.selected_clip_id == .Some(c.id.clone())
+                                let under_playhead = s.session.playhead_ms >= c.start_ms && s.session.playhead_ms < c.end_ms()
                                 let width_px = std.num.clamp((c.duration_ms.to_f64() / 1000.0 * s.session.zoom_px_per_sec).to_f32(), 86.0f32, 340.0f32)
-                                let c_st = v.style(ui.Style { bg: .Some(if sel { poraui.ink(t.accent) } else { clip_bg_color(c.kind, false) }), radius: 6.0 })
+                                let c_st = v.style(ui.Style { bg: .Some(if sel { poraui.ink(t.accent) } else { clip_bg_color(c.kind) }), radius: 6.0 })
                                 let label = if !c.text.is_empty() { c.text.clone() } else { c.name.clone() }
-                                let tag = if !c.transition_in.is_empty() { "⇢ $label" } else { label }
+                                let prefix = if under_playhead && s.session.playing { "▶ " } else if !c.transition_in.is_empty() { "⇢ " } else { "" }
                                 v.row("clw_${c.id}", ui.Box { w: .Fixed(width_px), h: .Fill, pad: ui.Insets.xy(2.0, 0.0), align: .Center, style: c_st }) { mut v =>
-                                    poraui.button(mut v, "clip_${c.id}", tag, t, sbtn(if sel { .Primary } else { .Ghost }, .None, true), .SelectClip(c.id.clone()))
+                                    poraui.button(mut v, "clip_${c.id}", "$prefix$label", t, sbtn(if sel { .Primary } else { .Ghost }, .None, true), .SelectClip(c.id.clone()))
                                 }
                             }
                         }
@@ -466,7 +490,8 @@ priv fn draw_empty(s: Model, mut v: ui.View<Msg>) {
         }) { mut v =>
             v.row("empty_actions", ui.Box { w: .Hug, h: .Hug, gap: 10.0 }) { mut v =>
                 poraui.button(mut v, "empty_demo", "Open Studio Demo", t, sbtn(.Primary, .Some(.Film)), .LoadDemoProject)
-                poraui.button(mut v, "empty_new", "New Blank Project", t, sbtn(.Secondary, .Some(.FilePlus)), .OpenModal(.NewProject))
+                poraui.button(mut v, "empty_import", "Import Video File", t, sbtn(.Secondary, .Some(.FolderOpen)), .OpenImport)
+                poraui.button(mut v, "empty_new", "New Blank Project", t, sbtn(.Ghost, .Some(.FilePlus)), .OpenModal(.NewProject))
             }
         }
     }
@@ -478,6 +503,44 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     match s.modal {
         .None => ()
+        .ImportMedia => {
+            poraui.modal(mut v, "import_modal", "Import Video, Audio, or Image", t, poraui.Panel { width: 580.0 }, .CloseModal) { mut v =>
+                v.col("imp_body", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                    v.row("imp_quick", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        poraui.button(mut v, "imp_up", "Up", t, sbtn(.Secondary), .BrowseUp)
+                        if !s.home.is_empty() {
+                            poraui.button(mut v, "imp_home", "Home", t, sbtn(.Ghost), .BrowseDir(s.home.clone()))
+                            poraui.button(mut v, "imp_movies", "Movies", t, sbtn(.Ghost), .BrowseDir("${s.home}/Movies"))
+                            poraui.button(mut v, "imp_dl", "Downloads", t, sbtn(.Ghost), .BrowseDir("${s.home}/Downloads"))
+                            poraui.button(mut v, "imp_desk", "Desktop", t, sbtn(.Ghost), .BrowseDir("${s.home}/Desktop"))
+                        }
+                    }
+                    muted_text(mut v, "imp_curdir", s.current_dir.clone(), t)
+                    if !s.dir_error.is_empty() {
+                        muted_text(mut v, "imp_err", s.dir_error.clone(), t)
+                    }
+                    v.scroll("imp_list_scroll", ui.Box { w: .Fill, h: .Fixed(220.0) }) { mut v =>
+                        v.col("imp_list", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                            if s.dir_entries.is_empty() {
+                                muted_text(mut v, "imp_empty", "No video, audio, or image files in this folder.", t)
+                            }
+                            for item in s.dir_entries {
+                                let lbl = if item.is_dir { "📁 ${item.name}" } else { "${item.name}  [${item.tag}]" }
+                                let action = if item.is_dir { Msg.BrowseDir(item.full_path.clone()) } else { Msg.ImportFile(item.full_path.clone()) }
+                                poraui.button(mut v, "di_${item.name}", lbl, t, sbtn(if item.is_dir { .Ghost } else { .Secondary }, .None, true), move action)
+                            }
+                        }
+                    }
+                    poraui.field(mut v, "imp_path_f", "Or paste file path", false, t) { mut v =>
+                        poraui.input(mut v, "imp_path_in", "/path/to/video.mp4", s.import_path.clone(), t, poraui.Input {}, { move x => .SetImportPath(x) })
+                    }
+                    v.row("imp_btns", ui.Box { w: .Fill, h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
+                        poraui.button(mut v, "imp_cancel", "Cancel", t, sbtn(.Ghost), .CloseModal)
+                        poraui.button(mut v, "imp_go", "Import Path", t, sbtn(.Primary), .ConfirmImportPath)
+                    }
+                }
+            }
+        }
         .NewProject => {
             poraui.modal(mut v, "new_modal", "New Video Project", t, poraui.Panel { width: 480.0 }, .CloseModal) { mut v =>
                 v.col("new_body", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
@@ -537,13 +600,11 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>) {
                         ("Left / Right", "Step 1 frame back / forward"),
                         ("Up / Down", "Jump to previous / next cut"),
                         ("Home / End", "Go to start / end of timeline"),
-                        ("Ctrl+B / B", "Split clip at playhead / Toggle Razor"),
-                        ("N", "Toggle snapping"),
-                        ("M", "Mute / unmute selected clip"),
-                        ("F", "Freeze frame"),
-                        ("Delete / Shift+Del", "Delete / Ripple delete"),
-                        ("Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"),
-                        ("Ctrl+E", "Open Export dialog"),
+                        ("Cmd+B", "Split clip at playhead"),
+                        ("Cmd+I", "Import video / audio / image"),
+                        ("Cmd+Z / Cmd+Shift+Z", "Undo / Redo"),
+                        ("Cmd+E", "Open Export dialog"),
+                        ("Escape", "Close modal"),
                     ]
                     for i in 0..rows.len() {
                         let (chord, desc) = rows[i]
@@ -562,10 +623,26 @@ priv fn draw_modals(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
-// --- Root Stack ---
+// --- Root Stack + Window Keyboard Shortcuts ---
 
 pub fn draw_root(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    // Global Concat-layout keyboard shortcuts
+    v.key(.Space, ui.Mods {}, .TogglePlay)
+    v.key(.Left, ui.Mods {}, .StepFrames(-1))
+    v.key(.Right, ui.Mods {}, .StepFrames(1))
+    v.key(.Up, ui.Mods {}, .JumpCut(false))
+    v.key(.Down, ui.Mods {}, .JumpCut(true))
+    v.key(.Home, ui.Mods {}, .GoHome)
+    v.key(.End, ui.Mods {}, .GoEnd)
+    v.key(.Escape, ui.Mods {}, .CloseModal)
+    v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)
+    v.key(.Char { ch: 122u32 }, ui.Mods { ctrl: true }, .Undo)
+    v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Char { ch: 98u32 }, ui.Mods { cmd: true }, .SplitAtPlayhead)
+    v.key(.Char { ch: 101u32 }, ui.Mods { cmd: true }, .OpenModal(.Export))
+    v.key(.Char { ch: 105u32 }, ui.Mods { cmd: true }, .OpenImport)
+
     poraui.page(mut v, "root", t) { mut v =>
         v.stack("root_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("workspace", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
