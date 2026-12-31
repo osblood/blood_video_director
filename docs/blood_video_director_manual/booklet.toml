@@ -1,6 +1,25 @@
 title    = "Blood Video Director Manual"
-subtitle = "Native non-linear video editor, 169-effect engine, AI Director, and headless OSchema RPC / MCP server in Blood"
+subtitle = "Native non-linear video editor, 169-effect engine, AI Director, and headless OSchema RPC / MCP server in Blood (hvideo & hvideo_ui)"
 author   = "Hero Engineering"
 date     = "2026"
 template = "clean-eu"
 formats  = ["pdf", "ebook"]
+
+[images]
+default_width  = "100%"
+default_align  = "center"
+caption        = true
+caption_source = "alt"
+break_inside   = "avoid"
+
+[pagination]
+h1_page_break_before        = true
+keep_headings_with_next     = true
+avoid_break_inside_tables   = true
+avoid_break_inside_figures  = true
+avoid_break_inside_callouts = true
+
+[toc]
+enabled = true
+depth   = 3
+title   = "Table of Contents"

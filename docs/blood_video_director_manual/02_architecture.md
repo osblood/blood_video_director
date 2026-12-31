@@ -2,6 +2,9 @@
 
 Blood Video Director mirrors Concat's strict one-way dependency graph in pure Blood: six repo-owned libraries under `lib/` (tracked via `lib.own`) power both the headless RPC/MCP server (`server/`) and the native GPU PoraUI desktop window (`ui/`). Shared Hero and PoraUI libraries are mirrored from `../blood_lib` and `../poraui` by `make libs`.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Blood Video Director architecture showing hvideo_ui (GPU desktop), hvideo (headless RPC/MCP/CLI), video_engine, and the five lower-level pure-Blood media libraries." -->
+![Blood Video Director Architecture](images/architecture.svg)
+
 ```mindmap
 # blood_video_director
   - Pure Blood Engine (lib/)

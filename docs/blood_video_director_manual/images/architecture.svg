@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 440" font-family="Inter, -apple-system, Helvetica, Arial, sans-serif" role="img">
+  <title>Blood Video Director Architecture: Six Pure-Blood Libraries Powering hvideo and hvideo_ui</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L8 4L0 8z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="440" rx="14" fill="#f8fafc"/>
+  <text x="32" y="40" font-size="19" font-weight="700" fill="#0f172a">Blood Video Director — Two-Binary Pure-Blood Architecture</text>
+  <text x="32" y="60" font-size="12.5" fill="#475569">One deterministic engine (lib/video_*) shared by the headless RPC/MCP server (hvideo) and native GPU editor (hvideo_ui)</text>
+
+  <!-- Top Row: Two Binaries -->
+  <rect x="32" y="80" width="412" height="114" rx="12" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+  <rect x="32" y="80" width="412" height="30" rx="12" fill="#2563eb"/>
+  <rect x="32" y="96" width="412" height="14" fill="#2563eb"/>
+  <text x="48" y="100" font-size="13.5" font-weight="700" fill="#ffffff">hvideo_ui — Native GPU Desktop Studio (ui/)</text>
+  <text x="48" y="130" font-size="12" fill="#1e293b">• PoraUI broadcast studio (Dark &amp; Light, 4px radius)</text>
+  <text x="48" y="150" font-size="12" fill="#1e293b">• 30fps live RGBA monitor, filmstrips, Luma/Vectorscope</text>
+  <text x="48" y="170" font-size="12" fill="#1e293b">• Detached ffplay audio sync, Stereo VU, --snap &amp; --debug</text>
+
+  <rect x="476" y="80" width="412" height="114" rx="12" fill="#ffffff" stroke="#0f766e" stroke-width="1.8"/>
+  <rect x="476" y="80" width="412" height="30" rx="12" fill="#0f766e"/>
+  <rect x="476" y="96" width="412" height="14" fill="#0f766e"/>
+  <text x="492" y="100" font-size="13.5" font-weight="700" fill="#ffffff">hvideo — Headless RPC, MCP &amp; CLI (server/)</text>
+  <text x="492" y="130" font-size="12" fill="#1e293b">• OSchema binary RPC over rpc_bin.sock (4 domains, 34 RPCs)</text>
+  <text x="492" y="150" font-size="12" fill="#1e293b">• Built-in stdio MCP agent server (hvideo --mcp)</text>
+  <text x="492" y="170" font-size="12" fill="#1e293b">• Scriptable CLI (new, probe, capcut-import, srt, export)</text>
+
+  <!-- Arrows down to Engine -->
+  <line x1="238" y1="194" x2="238" y2="226" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="682" y1="194" x2="682" y2="226" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Middle Layer: video_engine -->
+  <rect x="32" y="230" width="856" height="58" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="50" y="254" font-size="14" font-weight="700" fill="#1d4ed8">lib/video_engine — Session, Playhead, Undo/Redo History &amp; .bvideo Persistence</text>
+  <text x="50" y="274" font-size="12" fill="#334155">Frame-snapped rational timeline, cut-boundary jump, split-at-playhead, AI Director actions, SRT &amp; CapCut draft loading</text>
+
+  <!-- Arrows down to 5 domain libs -->
+  <line x1="114" y1="288" x2="114" y2="316" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="286" y1="288" x2="286" y2="316" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="460" y1="288" x2="460" y2="316" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="634" y1="288" x2="634" y2="316" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="806" y1="288" x2="806" y2="316" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- Bottom Row: 5 Pure-Blood Domain Libraries -->
+  <rect x="32" y="320" width="160" height="92" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="44" y="344" font-size="12.5" font-weight="700" fill="#0f172a">video_core</text>
+  <text x="44" y="364" font-size="11" fill="#475569">Rational time, FPS</text>
+  <text x="44" y="381" font-size="11" fill="#475569">Transform, Masks</text>
+  <text x="44" y="398" font-size="11" fill="#475569">Keyframes &amp; Grade</text>
+
+  <rect x="206" y="320" width="160" height="92" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="218" y="344" font-size="12.5" font-weight="700" fill="#0f172a">video_effects</text>
+  <text x="218" y="364" font-size="11" fill="#475569">169 Concat FX</text>
+  <text x="218" y="381" font-size="11" fill="#475569">.cube 3D LUTs</text>
+  <text x="218" y="398" font-size="11" fill="#475569">8 Text Styles &amp; SRT</text>
+
+  <rect x="380" y="320" width="160" height="92" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="392" y="344" font-size="12.5" font-weight="700" fill="#0f172a">video_doc</text>
+  <text x="392" y="364" font-size="11" fill="#475569">Project &amp; Tracks</text>
+  <text x="392" y="381" font-size="11" fill="#475569">EditCommand &amp; Undo</text>
+  <text x="392" y="398" font-size="11" fill="#475569">CapCut &amp; Templates</text>
+
+  <rect x="554" y="320" width="160" height="92" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="566" y="344" font-size="12.5" font-weight="700" fill="#0f172a">video_render</text>
+  <text x="566" y="364" font-size="11" fill="#475569">RGBA Compositor</text>
+  <text x="566" y="381" font-size="11" fill="#475569">Chroma Key &amp; LUTs</text>
+  <text x="566" y="398" font-size="11" fill="#475569">Captions &amp; Stickers</text>
+
+  <rect x="728" y="320" width="160" height="92" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="740" y="344" font-size="12.5" font-weight="700" fill="#0f172a">video_media</text>
+  <text x="740" y="364" font-size="11" fill="#475569">ffprobe &amp; FFmpeg</text>
+  <text x="740" y="381" font-size="11" fill="#475569">filter_complex 4K</text>
+  <text x="740" y="398" font-size="11" fill="#475569">Waveforms, BPM, TTS</text>
+</svg>
