@@ -59,7 +59,7 @@ priv fn serve_with(
     bus: rpcbin.Bus,
     watch: std.sys.SignalWatcher,
 ) -> u8
-    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
+    needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
 {
     provide { VideoStore.Memory(mu) } {
         provide { App } {
@@ -69,7 +69,7 @@ priv fn serve_with(
 }
 
 priv fn run_server(service_name: str, about: command_line.About) -> u8
-    needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
+    needs { std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
 {
     let watch = rpcbin.stop_signals() catch { e => {
         std.sys.Stdio.eprintln("signals: ${e.kind}")
@@ -95,7 +95,7 @@ priv fn run_server(service_name: str, about: command_line.About) -> u8
 
 /// Run the headless Blood Video Director RPC server or CLI.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Inside } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Inside } {
         let args = std.os.args()
         if !args.is_empty() && args[0] == "--mcp" {
             return run_mcp_stdio()

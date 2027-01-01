@@ -513,7 +513,7 @@ pub fn complete_dock_back(mut s: Model, dock_dir: str, mut cmds: ui.Cmds<Msg>) n
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
         let args = std.os.args()
         if command_line.standard(command_line.About { name: "hvideo_ui", version: "0.2.0", line: "Blood Video Director desktop studio", serves: false, window: true }, args) is .Some(code) {
             return code
