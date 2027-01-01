@@ -1,6 +1,6 @@
 # Blood Video Director (`blood_video_director` / `hvideo` + `hvideo_ui`)
 
-**Native frame-accurate non-linear video editor and headless OSchema RPC + MCP video engine written in pure Blood (`0.0.28`), ported from [Concat](https://github.com/jub0t/concat) and built on [PoraUI / BloodHeroUI](https://porabuild.com/poraui).**
+**Native frame-accurate non-linear video editor and headless OSchema RPC + MCP video engine written in pure Blood (`0.0.29`), ported from [Concat](https://github.com/jub0t/concat) and built on [PoraUI / BloodHeroUI](https://porabuild.com/poraui).**
 
 Two cleanly separated Hero binaries:
 - **`hvideo`** (`server/`) — **100% headless** OSchema binary RPC daemon (`--server`, `--start`, `--stop`, `--restart`, `--status`, `--logs`, `--meta`, `--version`), built-in **stdio MCP server (`--mcp`)** for AI agents, and full video CLI (`new`, `info`, `probe`, `catalogue`, `capcut-import`, `srt`, `render-frame`, `export`). Links **zero** X11/Wayland/Vulkan/GUI libraries.

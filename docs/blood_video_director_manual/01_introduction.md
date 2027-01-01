@@ -1,6 +1,8 @@
 # Blood Video Director
 
-**Blood Video Director** (`blood_video_director`) is a local-first, frame-accurate non-linear video editor and headless video processing service written in pure Blood (`0.0.28`), ported from [Concat](https://github.com/jub0t/concat) and built natively on **PoraUI / BloodHeroUI** (`poraui`).
+**Blood Video Director** (`blood_video_director`) is a local-first, frame-accurate non-linear video editor and headless video processing service written in pure Blood (`0.0.29`), ported from [Concat](https://github.com/jub0t/concat) and built natively on **PoraUI / BloodHeroUI** (`poraui`).
+
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hvideo` is one of them.
 
 Everything runs locally on your machine with no watermark, no account, and no cloud subscription. The repository ships two cleanly separated binaries following Hero's one-binary architecture:
 
