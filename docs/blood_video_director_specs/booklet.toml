@@ -1,0 +1,36 @@
+title    = "Blood Video Director Specifications"
+subtitle = "For who works on Blood Video Director: how it is built, its methods, and how it is tested"
+author   = "Incubaid NV, Belgium"
+date     = "January 2027"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
+tags     = ["blood", "blood-os", "video", "specs"]
+
+[input]
+sort      = "alphabetical"
+recursive = true
+
+[headings]
+auto_number  = false
+number_depth = 2
+
+[toc]
+enabled = true
+depth   = 2
+title   = "Contents"
+
+[images]
+default_width  = "100%"
+default_align  = "center"
+caption        = true
+caption_source = "alt"
+break_inside   = "avoid"
+
+[pagination]
+h1_page_break_before       = true
+keep_headings_with_next    = true
+avoid_break_inside_tables  = true
+avoid_break_inside_figures = true
+
+[ebook]
+embeds = true

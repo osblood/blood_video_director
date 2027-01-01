@@ -1,4 +1,6 @@
-# OSchema Binary RPC Reference
+# RPC service
+
+**The pictures on this page are made from the schemas themselves, so they always fit the code.**
 
 The `hvideo --server` daemon exposes 34 typed binary RPC methods across four domains (`project`, `timeline`, `export`, and `system`) defined in `services/blood_video_director/oschemas/` and automatically bridged to JSON-RPC and MCP by `hero_router`.
 

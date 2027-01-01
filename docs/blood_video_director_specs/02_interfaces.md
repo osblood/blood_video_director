@@ -1,6 +1,6 @@
-# Command, MCP & Shortcut Reference Overview
+# Interfaces
 
-Blood Video Director exposes every editing, color grading, AI Director, and export operation across three synchronized interfaces: the **`hvideo`** CLI, the built-in **`hvideo --mcp`** JSON-RPC 2.0 agent server, and **`hvideo_ui`** desktop keyboard shortcuts.
+**The same engine is reached in four ways: the command line, MCP over stdio, the binary RPC socket, and the window.** The commands and keys that a person uses are in the *Blood Video Director Manual*.
 
 | Interface | Invocation | Best For |
 |---|---|---|

@@ -40,7 +40,16 @@ dependencies = []
 name         = "blood_video_director_manual"
 path         = "docs/blood_video_director_manual"
 display      = "Blood Video Director Manual"
-description  = "Engineering and user manual for Blood Video Director (hvideo / hvideo_ui): PoraUI studio, timeline editing, 169 effects, LUTs, masks, AI Director, CapCut import, CLI, MCP, and OSchema RPC."
+description  = "For who uses Blood Video Director: how to start, every screen, the commands, and what does not work yet."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
+
+[[content]]
+name         = "blood_video_director_specs"
+path         = "docs/blood_video_director_specs"
+display      = "Blood Video Director Specifications"
+description  = "For who works on Blood Video Director: how it is built, its methods, and how it is tested."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []
