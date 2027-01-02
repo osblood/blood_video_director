@@ -1,0 +1,15 @@
+# What is in this repo. hlab has the rules: `hlab make` lists what it can do here.
+# blood_video_director: headless OSchema RPC server & CLI (hvideo, server/) and native GPU desktop window (hvideo_ui, ui/).
+
+[[program]]
+name = "hvideo"
+dir = "server"
+
+[[program]]
+name = "hvideo_ui"
+dir = "ui"
+kind = "window"
+
+[[pictures]]
+program = "hvideo_ui"
+scenes = ["editor", "empty", "effects", "transcript", "color", "export_modal", "new_modal", "shortcuts_modal"]

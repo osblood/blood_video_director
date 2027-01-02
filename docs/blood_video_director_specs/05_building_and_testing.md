@@ -4,7 +4,7 @@
 
 ## Targets
 
-Blood Video Director uses the standard Hero Blood `Makefile` paired with `repo.mk`:
+Blood Video Director uses `hlab.toml` and the standard `Makefile`:
 
 | Target | What It Verifies |
 |---|---|
