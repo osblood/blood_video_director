@@ -40,4 +40,4 @@ For captions there is another way: `hvideo srt` prints those of a project file, 
 - **Stabilise** does nothing yet.
 - New projects always have 30 pictures a second.
 - An AI agent cannot work on your project yet. `hvideo --mcp` is there for that, but it knows only the example.
-- The service keeps its projects in memory, until another app asks it to save one.
+- Open projects of the service stay open over a stop. Only what you could undo is gone then.

@@ -1,0 +1,79 @@
+/// Open work over a stop: what is written, what comes back, and what keeps the service up.
+namespace video_server
+
+priv fn two_open() -> WorkspaceState {
+    let saved = video_engine.Session.demo()
+    saved.path = .Some("/home/me/trip.bvideo")
+    let edited = video_engine.Session.demo()
+    edited.path = .Some("/home/me/cut.bvideo")
+    edited.dirty = true
+    let st = WorkspaceState {}
+    let _ = st.sessions.insert("a_1", saved)
+    let _ = st.sessions.insert("a_2", edited)
+    st
+}
+
+priv const FOLDER: str = "/var/open"
+
+priv fn try_keeping(state: std.sync.Mutex<WorkspaceState>, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    provide { VideoStore.Memory(state) } { provide { App(state, FOLDER, written, writing) } {
+        // A file is in the way: that keeps the service up, and it is tried again.
+        std.sys.Fs.write(FOLDER, std.bytes.of_str(""))?
+        keep_open(FOLDER, state, written, writing)
+        assert rpcbin.Handler.rest().busy.len() == 1
+        std.sys.Fs.remove(FOLDER)?
+        keep_open(FOLDER, state, written, writing)
+        // One of them is not saved, and that is no reason to stay up.
+        assert rpcbin.Handler.rest().busy.is_empty()
+        assert std.sys.Fs.list(FOLDER)?.len() == 3
+        // Only what changed is written again.
+        for name in ["a_1", "a_2"] { std.sys.Fs.write("$FOLDER/$name.bvideo", std.bytes.of_str("old"))? }
+        keep_open(FOLDER, state, written, writing)
+        assert std.sys.Fs.read("$FOLDER/a_2.bvideo")?.len() == 3
+        let .Some(s) = VideoStore.get_proj("a_2") else { assert false; return }
+        assert VideoStore.put_proj("a_2", move s)
+        rpcbin.Handler.closing()
+        assert std.sys.Fs.read("$FOLDER/a_2.bvideo")?.len() > 3
+        assert std.sys.Fs.read("$FOLDER/a_1.bvideo")?.len() == 3
+        // One that is closed goes from the folder too.
+        assert VideoStore.remove_proj("a_1")
+        keep_open(FOLDER, state, written, writing)
+        assert std.sys.Fs.list(FOLDER)?.len() == 2
+    } }
+}
+
+test "open work is written after a change, and keeps the service up only when that fails" {
+    let state = std.sync.Mutex.new(two_open())
+    defer { let _ = std.sync.Mutex.into_inner(move state) }
+    let written = std.sync.Mutex.new(Written {})
+    defer { let _ = std.sync.Mutex.into_inner(move written) }
+    let writing = std.sync.Mutex.new(Writing {})
+    defer { let _ = std.sync.Mutex.into_inner(move writing) }
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Stdio.Null, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/var")?
+        try_keeping(state, written, writing)?
+    }
+}
+
+test "projects are open again after a stop, and one that cannot be read is put aside" {
+    provide { std.sys.MemFs } {
+        let was = two_open()
+        let work = pending(was.sessions, Map.new(), Written {})
+        let list = std.json.encode(KeptList { open: [k.kept.clone() for k in work] })
+        let w = Written {}
+        assert write_work(FOLDER, work, list, mut w).is_empty()
+        let (open, again, wrong) = open_again(FOLDER)
+        assert wrong.is_empty() && open.len() == 2
+        // All of it is the same, and nothing has to be written again.
+        for k in pending(open, Map.new(), again) { assert k.whole.is_none() }
+        let (left, right) = (pending(open, Map.new(), Written {}), work)
+        assert std.json.encode(KeptList { open: [k.kept.clone() for k in left] }) == list
+        let other = Written {}
+        assert write_work("/var/other", right, list, mut other).is_empty() && write_work("/var/third", left, list, mut other).is_empty()
+        for name in ["a_1", "a_2"] { assert std.sys.Fs.read("/var/other/$name.bvideo")? == std.sys.Fs.read("/var/third/$name.bvideo")? }
+        std.sys.Fs.write("$FOLDER/a_2.bvideo", std.bytes.of_str("{ half"))?
+        let (some, _w, bad) = open_again(FOLDER)
+        assert some.len() == 1 && bad.len() == 1
+        assert std.sys.Fs.read("$FOLDER/a_2.bvideo.unreadable")? == std.bytes.of_str("{ half")
+    }
+}

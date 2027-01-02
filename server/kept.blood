@@ -1,0 +1,161 @@
+/// Open work over a stop. Some seconds after each change, and at a stop, the projects that are open are written in a folder of this
+/// service. At the start they are open again under the same numbers. What could be undone is not kept.
+namespace video_server
+
+@derive(std.Json)
+priv struct Kept {
+    priv id: str
+    priv file: str
+    priv path: Option<str> = .None
+    priv dirty: bool
+    priv playhead_ms: i64
+    priv selected: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct KeptList {
+    priv open: Vec<Kept> = []
+}
+
+/// What is in the folder now. It is held while that is being written.
+pub struct Written {
+    /// For each file, which change of its project is in it.
+    priv marks: Map<str, u64> = Map.new()
+    priv list: str = ""
+}
+
+/// How the writing goes, for who may not wait for it.
+pub struct Writing {
+    priv now: bool = false
+    priv wrong: Vec<str> = []
+}
+
+/// An open project, and all of it when its file must be written.
+pub struct Work { priv kept: Kept, priv mark: u64, priv whole: Option<video_doc.Project> }
+
+priv const LIST: str = "open.json"
+
+/// Where this service keeps its open work.
+pub fn open_folder(service_name: str) -> str needs { std.sys.Env } {
+    let folder = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+    "$folder/$service_name/open"
+}
+
+/// The start of the numbers that this run gives. No other run gives the same, so an old number is never another project.
+pub fn fresh_ids(word: str) -> str needs { std.sys.Clock } { "${word}_${std.sys.Clock.wall().ns / 1_000_000}_" }
+
+/// Why something that was kept cannot be read.
+priv struct Unread { priv why: str }
+
+priv fn read_list(folder: str) -> KeptList needs { std.sys.Fs } fails { Unread } {
+    try {
+        if !std.sys.Fs.exists("$folder/$LIST")? { return KeptList {} }
+        std.json.decode<KeptList>(std.sys.Fs.read_text("$folder/$LIST")?)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Unread { why: "$kind" }
+        std.Malformed { .. } => fail Unread { why: "this is no text" }
+        std.json.Bad { .. } => fail Unread { why: "this is not the list that was written" }
+    }
+}
+
+priv fn put_aside(path: str) needs { std.sys.Fs } { std.sys.Fs.rename(path, "$path.unreadable") ?? () }
+
+priv fn unpack(folder: str, k: Kept) -> video_engine.Session needs { std.sys.Fs } fails { Unread } {
+    try {
+        let project = video_doc.Project.from_json(std.sys.Fs.read_text("$folder/${k.file}")?)?
+        video_engine.Session { history: video_doc.History.new(move project), path: k.path.clone(), dirty: k.dirty, playhead_ms: k.playhead_ms, selected_clip_id: k.selected.clone() }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Unread { why: "$kind" }
+        std.Malformed { .. } => fail Unread { why: "this is no text" }
+        std.json.Bad { .. } => fail Unread { why: "this is no project" }
+    }
+}
+
+/// What is open, with all of those that changed since they were written.
+priv fn pending(open: Map<str, video_engine.Session>, marks: Map<str, u64>, written: Written) -> Vec<Work> {
+    let out: Vec<Work> = []
+    for (id, s) in open.entries() {
+        let file = "$id.bvideo"
+        let mark = marks.lookup(id) ?? 0
+        let whole: Option<video_doc.Project> = if written.marks.lookup(file) == .Some(mark) { .None } else { .Some(s.history.current.clone()) }
+        out.push(Work { kept: Kept { id: id.clone(), file, path: s.path.clone(), dirty: s.dirty, playhead_ms: s.playhead_ms, selected: s.selected_clip_id.clone() }, mark, whole })
+    }
+    out
+}
+
+/// Writes what changed since the last time. Two at the same time go one after the other, and the last one has the newest.
+pub fn keep_open(folder: str, state: std.sync.Mutex<WorkspaceState>, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>) needs { std.sys.Fs } {
+    written.with { mut w =>
+        let work = state.with { mut st => pending(st.sessions, st.marks, w) }
+        let list = std.json.encode(KeptList { open: [k.kept.clone() for k in work] })
+        if list == w.list && !work.any({ k => k.whole.is_some() }) {
+            writing.with { mut g => g.wrong = [] }
+            return
+        }
+        writing.with { mut g => g.now = true }
+        let wrong = write_work(folder, work, list, mut w)
+        writing.with { mut g => g.now = false; g.wrong = wrong.clone() }
+    }
+}
+
+priv fn write_work(folder: str, work: Vec<Work>, list: str, mut w: Written) -> Vec<str> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder) catch { e => return ["$folder: ${e.kind}"] }
+    let wrong: Vec<str> = []
+    for k in work {
+        let .Some(whole) = k.whole else { continue }
+        let data = std.bytes.of_str(whole.to_json())
+        std.sys.Fs.write_atomic("$folder/${k.kept.file}", data.view_of()) catch { e => { wrong.push("${k.kept.id}: ${e.kind}"); continue } }
+        let _ = w.marks.insert(k.kept.file.clone(), k.mark)
+    }
+    let bytes = std.bytes.of_str(list)
+    std.sys.Fs.write_atomic("$folder/$LIST", bytes.view_of()) catch { e => { wrong.push("$LIST: ${e.kind}"); return wrong } }
+    w.list = list.clone()
+    // What was closed.
+    let gone = [file.clone() for (file, _m) in w.marks.entries() if !work.any({ k => k.kept.file == file })]
+    for file in gone {
+        std.sys.Fs.remove("$folder/$file") ?? ()
+        let _ = w.marks.remove(file)
+    }
+    wrong
+}
+
+/// Keeps what is open, until it is told to end. After a large one it waits longer, so that it is never most of the work here.
+pub fn keep_loop(folder: str, state: std.sync.Mutex<WorkspaceState>, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let pause: u64 = 3_000_000_000
+    while (try std.tasks.sleep(std.time.nanos(pause))) is .Ok(_) {
+        let began = std.sys.Clock.now()
+        keep_open(folder, state, written, writing)
+        pause = std.num.clamp((std.sys.Clock.now() - began) * 4, 3_000_000_000, 60_000_000_000)
+    }
+}
+
+/// Work that is open is no reason to stay up: it opens again. Only when it could not be written.
+pub fn resting_of(writing: std.sync.Mutex<Writing>) -> rpcbin.Resting {
+    writing.with { mut g =>
+        let r = rpcbin.Resting {}
+        if g.now { r.busy.push("open projects are being written") }
+        for w in g.wrong { r.busy.push("an open project cannot be written: $w") }
+        r
+    }
+}
+
+/// The end: writes what is left, and says what cannot be written.
+pub fn keep_last(folder: str, state: std.sync.Mutex<WorkspaceState>, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>) needs { std.sys.Fs, std.sys.Stdio } {
+    keep_open(folder, state, written, writing)
+    let wrong = writing.with { mut g => g.wrong.clone() }
+    for w in wrong { std.sys.Stdio.eprintln("an open project is not kept: $w") }
+}
+
+/// What was open at the last stop, what is in the folder, and what of it cannot be read: that is put aside, and not removed.
+pub fn open_again(folder: str) -> (Map<str, video_engine.Session>, Written, Vec<str>) needs { std.sys.Fs } {
+    let open: Map<str, video_engine.Session> = Map.new()
+    let written = Written {}
+    let list = read_list(folder) catch { e => { put_aside("$folder/$LIST"); return (open, written, ["$folder/$LIST: ${e.why}"]) } }
+    let wrong: Vec<str> = []
+    for k in list.open {
+        let s = unpack(folder, k) catch { e => { put_aside("$folder/${k.file}"); wrong.push("$folder/${k.file}: ${e.why}"); continue } }
+        let _ = written.marks.insert(k.file.clone(), 0)
+        let _ = open.insert(k.id.clone(), s)
+    }
+    (open, written, wrong)
+}

@@ -6,10 +6,21 @@ pub const SERVICE_VERSION: str = "0.1.0"
 
 pub struct WorkspaceState {
     pub next_id: u64 = 1
+    /// The start of each new number. See `fresh_ids`.
+    pub ids: str = "proj_"
     pub sessions: Map<str, video_engine.Session> = Map.new()
+    /// For each of them the number of its last change. None: not changed since the start.
+    pub marks: Map<str, u64> = Map.new()
+    pub changes: u64 = 0
 }
 
-pub fn WorkspaceState.new() -> WorkspaceState { WorkspaceState {} }
+/// `open`: what is open from the start. `ids`: see `fresh_ids`.
+pub fn WorkspaceState.new(open: Map<str, video_engine.Session> = Map.new(), ids: str = "proj_") -> WorkspaceState {
+    WorkspaceState { sessions: open.clone(), ids: ids.clone() }
+}
+
+/// Notes that this one changed.
+priv fn WorkspaceState.touch(mut st: WorkspaceState, id: str) { st.changes += 1; let _ = st.marks.insert(id.clone(), st.changes) }
 
 pub shareable service VideoStore {
     fn insert(move session: video_engine.Session) -> (str, video_server.project.ProjectInfo)
@@ -72,10 +83,11 @@ pub fn require_caller() needs { rpcbin.Caller } fails { rpcbin.Fault } {
 pub layer VideoStore.Memory(mu: std.sync.Mutex<WorkspaceState>): VideoStore {
     fn insert(move session: video_engine.Session) -> (str, video_server.project.ProjectInfo) {
         std.sync.Mutex.with(mu) { mut st =>
-            let id = "proj_${st.next_id}"
+            let id = "${st.ids}${st.next_id}"
             st.next_id += 1
             let info = project_info_of(id, session)
             st.sessions.insert(id.clone(), move session)
+            st.touch(id)
             (id, info)
         }
     }
@@ -86,6 +98,7 @@ pub layer VideoStore.Memory(mu: std.sync.Mutex<WorkspaceState>): VideoStore {
         std.sync.Mutex.with(mu) { mut st =>
             if !st.sessions.contains(id) { return false }
             st.sessions.insert(id.clone(), move session)
+            st.touch(id)
             true
         }
     }

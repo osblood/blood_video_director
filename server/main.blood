@@ -36,7 +36,7 @@ pub bundle AllDomains = {
     video_server.system.SystemApi.Live,
 }
 
-priv layer App: rpcbin.Handler needs { VideoStore, std.sys.Fs, std.sys.Process } {
+priv layer App(mu: std.sync.Mutex<WorkspaceState>, folder: str, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>): rpcbin.Handler needs { VideoStore, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         provide { rpcbin.Caller.Is(who) } {
             provide { AllDomains } {
@@ -51,19 +51,30 @@ priv layer App: rpcbin.Handler needs { VideoStore, std.sys.Fs, std.sys.Process }
             }
         }
     }
+
+    fn rest() -> rpcbin.Resting { resting_of(writing) }
+    fn closing() { keep_last(folder, mu, written, writing) }
 }
 
 priv fn serve_with(
     server: rpcbin.Server,
     mu: std.sync.Mutex<WorkspaceState>,
+    folder: str,
+    written: std.sync.Mutex<Written>,
+    writing: std.sync.Mutex<Writing>,
     bus: rpcbin.Bus,
     watch: std.sys.SignalWatcher,
 ) -> u8
     needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.sys.Process, std.tasks.Tasks }
 {
     provide { VideoStore.Memory(mu) } {
-        provide { App } {
-            rpcbin.serve_until_told(server, bus, watch)
+        scope {
+            let keeper = fork { keep_loop(folder, mu, written, writing) }
+            let code = provide { App(mu, folder, written, writing) } {
+                rpcbin.serve_until_told(server, bus, watch)
+            }
+            std.tasks.Task.cancel(move keeper)
+            code
         }
     }
 }
@@ -85,8 +96,15 @@ priv fn run_server(service_name: str, about: command_line.About) -> u8
         carried: about.carried.clone()
     }
     let bus = rpcbin.Bus.new()
-    let mu: std.sync.Mutex<WorkspaceState> = std.sync.Mutex.new(WorkspaceState.new())
-    let code = serve_with(server, mu, bus, watch)
+    let folder = open_folder(service_name)
+    let (open, in_folder, wrong) = open_again(folder)
+    for w in wrong { std.sys.Stdio.eprintln("$service_name: cannot open again: $w") }
+    let written = std.sync.Mutex.new(in_folder)
+    defer { let _ = std.sync.Mutex.into_inner(move written) }
+    let writing = std.sync.Mutex.new(Writing {})
+    defer { let _ = std.sync.Mutex.into_inner(move writing) }
+    let mu: std.sync.Mutex<WorkspaceState> = std.sync.Mutex.new(WorkspaceState.new(open, fresh_ids("proj")))
+    let code = serve_with(server, mu, folder, written, writing, bus, watch)
     let _ = std.sync.Mutex.into_inner(move mu)
     rpcbin.Bus.close(move bus)
     std.sys.Signals.close(move watch) ?? ()
